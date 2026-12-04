@@ -1,0 +1,58 @@
+<UserControl x:Class="PacketHound.UI.HostsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="10">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="Search" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,8,0"/>
+            <TextBox x:Name="SearchBox" DockPanel.Dock="Left" Width="200" Padding="4,3" VerticalContentAlignment="Center"
+                     TextChanged="Search_TextChanged" ToolTip="Host name, IP address or comment."/>
+            <TextBlock x:Name="CountText" DockPanel.Dock="Left" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource Muted}"/>
+            <Button DockPanel.Dock="Right" Content="Reload" Click="Reload_Click" ToolTip="Read the hosts file again (after changing it in another editor, say)."/>
+            <Button x:Name="UndoButton" DockPanel.Dock="Right" Content="Undo" Margin="0,0,8,0" Click="Undo_Click"
+                    ToolTip="Put back the hosts file as it was before PacketHound last changed it."/>
+            <Button DockPanel.Dock="Right" Content="Delete" Margin="0,0,8,0" Click="Delete_Click"
+                    ToolTip="Remove the selected entries. To keep one but stop it counting, turn it off with its switch instead."/>
+            <Button x:Name="EditButton" DockPanel.Dock="Right" Content="Edit…" Margin="0,0,8,0" Click="Edit_Click" IsEnabled="False"/>
+            <Button DockPanel.Dock="Right" Content="Add…" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" Click="Add_Click"/>
+        </DockPanel>
+
+        <TextBlock x:Name="ErrorText" DockPanel.Dock="Top" Margin="0,0,0,8" Foreground="{DynamicResource Danger}" TextWrapping="Wrap" Visibility="Collapsed"/>
+
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+            <Button DockPanel.Dock="Right" Content="Restore…" Margin="8,0,0,0" VerticalAlignment="Top" Click="Restore_Click"
+                    ToolTip="Replace the hosts file with one you backed up (or any file in the hosts file's format)."/>
+            <Button DockPanel.Dock="Right" Content="Back up…" Margin="12,0,0,0" VerticalAlignment="Top" Click="Backup_Click"
+                    ToolTip="Save a copy of the hosts file, to restore later or on another PC."/>
+            <TextBlock x:Name="FooterText" Foreground="{DynamicResource Muted}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"/>
+        </DockPanel>
+
+        <DataGrid x:Name="EntriesGrid" SelectionChanged="Grid_SelectionChanged" MouseDoubleClick="Grid_DoubleClick">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <!-- Turned-off entries are greyed. -->
+                        <DataTrigger Binding="{Binding Enabled}" Value="False">
+                            <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="On" Width="56" SortMemberPath="Enabled">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                      Click="EnabledSwitch_Click" ToolTip="Turn this entry on or off (off keeps it, commented out)."/>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Host names" Binding="{Binding NamesText}" Width="*" MinWidth="220"/>
+                <DataGridTextColumn Header="IP address" Binding="{Binding Address}" Width="140"/>
+                <DataGridTextColumn Header="Effect" Binding="{Binding Effect}" Width="150"/>
+                <DataGridTextColumn Header="Comment" Binding="{Binding Comment}" Width="200"/>
+                <DataGridTextColumn Header="Line" Binding="{Binding LineNumber}" SortMemberPath="Line" Width="60"/>
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="170"/>
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</UserControl>

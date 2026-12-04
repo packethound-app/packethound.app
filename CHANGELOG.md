@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.0
+
+- **Hosts tab**: see, add, change, turn off and delete entries in the Windows hosts file. An entry blocks names
+  (sends them to `0.0.0.0`) or sends them to an IP address. Entries that an earlier line overrides are flagged,
+  the file's comments, encoding and line endings are kept, and **Undo** puts back the version before the last
+  change. **Back up…** and **Restore…** save the hosts file to a file you choose and put it back later (or on
+  another PC). Activity's right-click menu can start an entry from a host name.
+- **Limit a rule to one port**: the prompt's **Port** option and the Edit dialog can limit a rule to one TCP or UDP
+  port, on its own or together with an IP address, host or domain.
+- **Allowed programs that change**: PacketHound checks every 10 minutes that allowed programs are still signed by
+  the same signer. If one isn't, its rules are marked (*Signature changed*, *No longer signed* or *Signature not
+  valid*) and a notification says so; **Accept new signature** approves an update you trust.
+- **Warnings in the prompt**: an invalid signature, a Windows program's name outside the Windows folder, an unusual
+  folder (Downloads, Desktop, Public, the Recycle Bin, a removable drive or a network location) and a file created
+  or changed within the last hour.
+- **First run**: one welcome window instead of two questions, with protection and start-at-sign-in both ticked.
+- **Back up and restore rules** (Settings).
+- **Restore Windows defaults** asks you to confirm with your Windows sign-in.
+
 ## 1.4.0
 
 - **Light and dark theme**: Settings › Appearance picks **Light**, **Dark** or **Same as Windows**, which

@@ -27,8 +27,17 @@ PacketHound doesn't use a kernel driver. It builds on Windows Firewall:
        Windows Firewall only matches IP addresses, so PacketHound keeps the rule's address list up to date:
        when the app connects to a new address for that name, the address is added (the app may need to retry once).
 
-     If the app tries several destinations before you answer (a browser such as Tor does), each one is listed,
-     and the one you picked stays selected as more arrive.
+     Separately, **Port** can limit the rule to **one TCP or UDP port** the app tried (e.g. *Only TCP port 443
+     (HTTPS)*), on its own or together with an IP, host or domain. Windows Firewall matches the port itself.
+
+     If the app tries several destinations or ports before you answer (a browser such as Tor does), each one is
+     listed, and the one you picked stays selected as more arrive.
+
+     **Warnings.** Above the options, the prompt points out what's worth a closer look before allowing a program:
+     a signature that isn't valid (the file was changed after it was signed, or the certificate isn't trusted), a
+     Windows program's name (`svchost.exe`, `lsass.exe`, …) outside the Windows folder, running from a Downloads
+     folder, Desktop, the Public folder, the Recycle Bin, a removable drive or a network location, and a file
+     created or changed within the last hour. None of these means the program is harmful.
 
      The rule lasts **Forever**, **Until the app quits**, **For 1 hour** or **For the rest of today**. A temporary
      rule is removed once no process of that program is running, and also when PacketHound exits. A timed rule is
@@ -37,7 +46,7 @@ PacketHound doesn't use a kernel driver. It builds on Windows Firewall:
      **Copy** (or right-click the details) copies the IP address, host name, program path or command line. For
      PowerShell, cmd, script interpreters (Python, Node, Java, …) and download tools, the prompt also shows the
      **command line**, so you can see which script or download is behind the connection.
-     Connections a destination rule doesn't cover are asked about again.
+     Connections a destination or port rule doesn't cover are asked about again.
      **Decide later** keeps it blocked and lists it under *Waiting for your decision* on the Rules tab,
      where you can decide any time. After 10 minutes PacketHound asks again if the app is still running,
      or otherwise the next time it connects.
@@ -61,6 +70,19 @@ PacketHound doesn't use a kernel driver. It builds on Windows Firewall:
      (Because of that, an installer may occasionally leave its temp folder behind.)
      If PacketHound is too late (or it's the very first run, before you've answered), the first connection is
      blocked and many installers give up, so a notification offers to pause protection for 5 minutes in one click.
+
+     **Allowed programs that change.** A rule made from the prompt records who signed the program. Windows
+     Firewall matches rules by path alone, so a different program put at an allowed path would be allowed too,
+     and since its connections aren't blocked, PacketHound would never hear of it. So PacketHound checks the
+     allowed programs 30 seconds after it starts and every 10 minutes after that (and when you click **Refresh**
+     on the Rules tab). If one is now signed by someone else, isn't signed, or has a signature that isn't valid,
+     its rules are marked *Signature changed*, *No longer signed* or *Signature not valid*, it's noted in
+     Activity, and a notification says so. It stays allowed until you decide: block it, or select it and click
+     **Accept new signature** if it's an update you trust. A file is checked again only when its size or times
+     change (and at every start), so this catches programs that were updated or replaced, not software that
+     also sets the file's times back. A change is reported once a second check, two minutes later, finds it
+     too, so a check that fails for a moment (during Windows Update, say) doesn't raise a false alarm. A
+     signing certificate that has simply expired since (the file itself unchanged) isn't counted as a change.
 
 4. **Quiet mode.** For 30 minutes, 1 hour, 3 hours or until you turn it off (main window, or tray icon ›
    Quiet mode), new apps are blocked **without a prompt** and listed under *Waiting for your decision*. When it
@@ -122,29 +144,48 @@ Code signing isn't set up yet. The script has commented-out `SignTool` lines to 
 ## Use
 
 1. Run the installer (or `PacketHound.exe`) and accept the UAC prompt. It needs admin to change firewall and audit policy.
-2. On first run it explains what it will change and asks whether to turn protection on.
-   It also offers to start at sign-in. This uses an elevated Task Scheduler task, so there's
-   no UAC prompt each time.
+2. On first run a welcome window explains what it will change, with **Turn protection on now** and **Start
+   PacketHound when I sign in** both ticked; untick either before clicking **Continue**. Starting at sign-in uses
+   an elevated Task Scheduler task, so there's no UAC prompt each time. Closing the window without Continue
+   changes nothing, and it's shown again next time.
 3. PacketHound lives in the notification area:
    - Left-click opens the waiting prompt if there is one, otherwise the window (on the Rules tab if apps
      are waiting for your decision).
    - Right-click has **Pause protection** (5 minutes, 15 minutes, 1 hour, or until you turn it back on),
      **Quiet mode**, **Turn protection on**, a link to apps waiting for your decision, and **Exit**.
    - The tooltip shows whether protection is on, until when it's paused, and how many apps are waiting.
-4. The main window has three tabs:
+4. The main window has four tabs:
    - **Rules**: search, flip a rule between Allow and Block with its switch (green = Allow,
      red = Block) or the Allow/Block buttons, and delete rules. **Edit…** (or double-click a rule) changes its
-     action and what it applies to (any connection, one IP address, one host or a whole domain), and can make a
-     temporary or timed rule permanent. Apps you chose to decide later about are
+     action, what it applies to (any connection, one IP address, one host or a whole domain) and its port (any, or
+     one TCP or UDP port), and can make a temporary or timed rule permanent. Apps you chose to decide later about are
      listed above the rules under *Waiting for your decision*, each with a **Decide…** button. The
-     **Status** column shows temporary and disabled rules, and rules whose program is gone
-     (**Program not found**, tinted red; **Remove missing** deletes them). Remembered installers and
+     **Status** column shows temporary and disabled rules, rules whose program is gone
+     (**Program not found**, tinted red; **Remove missing** deletes them), and allowed programs whose signature
+     changed (tinted red; see *Allowed programs that change* above). Remembered installers and
      updaters are listed with the type *Installer / updater*.
    - **Activity**: blocked attempts and what happened to each, with the date and time. Search by app, host,
      IP address, protocol or result (`:80` finds port 80; several words narrow it down). Double-click a row to copy its IP address;
      right-click to copy it or the host name, or to decide about an app that's still waiting. The list is kept
      across restarts for 1 day by default (Settings › Activity: this session only, 1, 7 or 30 days), in
      `C:\ProgramData\PacketHound\activity.jsonl`; **Clear** empties it.
+   - **Hosts**: the entries in the Windows hosts file, which decides where host names lead for every program on
+     the PC, before any DNS server is asked. **Add…**, **Edit…** (or double-click) and **Delete** entries;
+     an entry either blocks its names (sends them to `0.0.0.0`) or sends them to an IP address you give. The
+     **On** switch turns an entry off without deleting it (it's kept, commented out with `#`). The **Status**
+     column flags names that an earlier line already covers (Windows uses the first entry for a name), and the
+     Add/Edit dialog warns about the same before you save. Each name is matched exactly: `example.com` doesn't
+     cover `www.example.com`. Right-click a row on the Activity tab and pick **Block this host in the hosts
+     file…** to start an entry from it.
+     Changes are saved straight away, the DNS cache is cleared so they take effect, and lines PacketHound
+     doesn't change (comments included) are kept exactly as they were. The version before each change is kept in
+     `C:\ProgramData\PacketHound\hosts.backup`, and **Undo** puts it back. **Back up…** saves a copy of the hosts
+     file (the file itself, so Notepad opens it too) wherever you choose; **Restore…** shows how many entries a
+     backup has and replaces the whole hosts file with it (any file in the hosts file's format works, such as one
+     from another PC; Undo puts back the one it replaced). If another program changed the
+     file since PacketHound read it, nothing is saved; it's read again and you're asked to make the change once
+     more. Microsoft Defender may report a hosts file that redirects Microsoft's own servers (*HostsFileHijack*)
+     and offer to undo it; the dialog mentions this when it applies.
    - **Settings**, including **Appearance** (Light, Dark, or Same as Windows, which follows the Windows app
      mode), **Prompts** (what the prompt's *Duration* starts on: Forever, until the app quits, for 1 hour,
      for the rest of today, or **Remember last selection**) and **Updates**: once a week PacketHound asks https://packethound.app/version.php
@@ -184,7 +225,7 @@ Prompts appear on top **without taking keyboard focus**, so typing never answers
   failure; pause protection for 5 minutes and run them again (PacketHound offers this after you allow one).
 - **Destination rules match IP addresses.** Host and domain rules learn a name's addresses as the app
   connects, so a new address may need one retry, and sites sharing an address (CDNs) share the rule.
-  Rules can't be limited to a port from the prompt; you can narrow a rule in `wf.msc` afterwards.
+  A rule can be limited to one port; port ranges or lists can be set in `wf.msc`, but PacketHound can't edit those rules.
 - **Group Policy wins.** On managed PCs, firewall or audit policy pushed by a domain overrides local changes.
 - **Security log volume.** Auditing also logs blocked *inbound* connections, so the Security log
   fills a little faster. It rotates automatically.
@@ -205,7 +246,11 @@ src/PacketHound/
   Core/ConnectionMonitor.cs   Security log event 5157 subscription
   Core/AuditPolicy.cs         Filtering Platform Connection audit setting
   Core/WindowsAppClassifier.cs  "is this Windows?" rules
-  Core/Signature.cs           WinVerifyTrust embedded + catalog signature verification
+  Core/Signature.cs           WinVerifyTrust embedded + catalog signature verification (valid, unsigned or invalid)
+  Core/SignatureMonitor.cs    "is this allowed program still signed by the same signer?" check
+  Core/ProgramWarnings.cs     the prompt's warnings (invalid signature, Windows lookalike name, unusual folder, new file)
+  Core/RulePort.cs            rules limited to one TCP or UDP port
+  Core/HostsFile.cs           reads and changes the hosts file, keeping everything it doesn't change
   Core/TempFolders.cs         temp-folder detection, and the watcher that prepares installer rules
   Core/ProgramPresence.cs     "is this rule's program still installed?" check
   Core/ProgramVersions.cs     "is this an update of a program in another versioned folder?"
@@ -214,8 +259,11 @@ src/PacketHound/
   Core/HostNames.cs           IP → hostname via the DNS client cache, then reverse DNS
   Core/AutoStart.cs           Task Scheduler logon task
   UI/PromptWindow.xaml        the Allow / Block prompt
-  UI/MainWindow.xaml          rules, activity, settings
+  UI/MainWindow.xaml          rules, activity, hosts, settings
   UI/RuleEditWindow.xaml      the Edit rule dialog
+  UI/HostsView.xaml           the Hosts tab
+  UI/HostsEntryWindow.xaml    the Add / Edit hosts entry dialog
+  UI/WelcomeWindow.xaml       the first-run welcome
   UI/TrayIcon.cs              notification-area icon
   UI/GridSorting.cs           remembered column sorting
   Assets/logo.png             the logo (main window header); source for every icon

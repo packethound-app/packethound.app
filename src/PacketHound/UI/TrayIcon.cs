@@ -83,6 +83,19 @@ public sealed class TrayIcon : IDisposable
                 "If the installer says it failed, click here to pause protection for 5 minutes, then run it again.",
                 WinForms.ToolTipIcon.Info);
         };
+        // A program you allowed was replaced or updated by someone else: it's still allowed, so say so straight away.
+        controller.SignaturesChanged += (_, changes) =>
+        {
+            _balloonClick = _openDeferred; // the Rules tab, where the change is shown
+            var first = changes[0];
+            var name = AppDetails.For(first.Path).DisplayName;
+            var (title, text) = changes.Count == 1
+                ? ($"{name} has changed",
+                   $"When you allowed it, it was {first.RecordedText}. Now it {first.NowText}. Click to review it on the Rules tab.")
+                : ($"{changes.Count} programs you allowed have changed",
+                   $"{name} and {(changes.Count == 2 ? "1 other" : $"{changes.Count - 1} others")} aren't signed by the same company as when you allowed them. Click to review them on the Rules tab.");
+            _icon.ShowBalloonTip(20000, title, text.Length > 250 ? text[..250] + "…" : text, WinForms.ToolTipIcon.Warning);
+        };
         _icon.BalloonTipClicked += (_, _) => { var click = _balloonClick; _balloonClick = null; click?.Invoke(); };
         _icon.BalloonTipClosed += (_, _) => _balloonClick = null;
         Update();

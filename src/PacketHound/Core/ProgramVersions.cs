@@ -62,5 +62,5 @@ public static class ProgramVersions
 
     static bool IsCopyable(FirewallRuleInfo r) =>
         r.IsPacketHound && !r.IsWindowsAuto && r.Enabled && !r.IsTemporary && r.Expires == null
-        && (r.Destination != null || !r.IsScoped); // not PacketHound's own update-check rule
+        && !r.HasOtherConditions; // only what "Same as before" can make again
 }

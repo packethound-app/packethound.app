@@ -69,6 +69,15 @@ public sealed class Controller
     // Saves the Activity list, so it survives a restart.
     readonly ActivityLog _activityLog = new();
     readonly DispatcherTimer _activityTimer;
+    // Checks that programs you allowed are still signed by whoever signed them when you made their rules.
+    readonly SignatureMonitor _signatureMonitor = new();
+    readonly DispatcherTimer _signatureTimer;
+    static readonly TimeSpan SignatureCheckDelay = TimeSpan.FromSeconds(30); // after starting, so startup isn't slowed
+    static readonly TimeSpan SignatureCheckInterval = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan SignatureConfirmDelay = TimeSpan.FromMinutes(2); // to confirm a mismatch seen once
+    Dictionary<string, SignatureChange> _signatureChanges = new(StringComparer.OrdinalIgnoreCase);
+    bool _checkingSignatures;
+    int _signaturesAccepted; // counts "Accept new signature", so a check running meanwhile knows its result is stale
     RuleSnapshot? _snapshot;
     PromptWindow? _prompt;
 
@@ -91,6 +100,12 @@ public sealed class Controller
         _quietTimer.Tick += (_, _) => CheckQuiet();
         _activityTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromSeconds(5) };
         _activityTimer.Tick += (_, _) => _activityLog.Flush();
+        _signatureTimer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = SignatureCheckDelay };
+        _signatureTimer.Tick += (_, _) =>
+        {
+            _signatureTimer.Interval = SignatureCheckInterval;
+            CheckSignatures();
+        };
 
         _monitor.Blocked += c => _dispatcher.InvokeAsync(() => OnBlocked(c));
         _tempWatcher.ExeAppeared += path => _dispatcher.InvokeAsync(() => OnTempExeAppeared(path));
@@ -150,11 +165,18 @@ public sealed class Controller
     /// </summary>
     public event EventHandler<string>? InstallerAllowed;
 
+    /// <summary>Programs you allowed whose signature has changed since you made their rules, by path.</summary>
+    public IReadOnlyDictionary<string, SignatureChange> SignatureChanges => _signatureChanges;
+
+    /// <summary>The signature check found programs that changed since it last looked (not ones it had already reported).</summary>
+    public event EventHandler<IReadOnlyList<SignatureChange>>? SignaturesChanged;
+
     public void Start()
     {
         // The saved list first, so this session's entries go on top of it.
         foreach (var entry in _activityLog.Load(Settings.ActivityKeepDays, MaxActivity)) Activity.Insert(0, entry);
         _activityTimer.Start();
+        _signatureTimer.Start();
         Updates.Start();
         RemoveAllTemporaryRules("left over from the last session");
         CheckExpiredRules(); // ended while PacketHound wasn't running, and schedules the next
@@ -182,6 +204,7 @@ public sealed class Controller
     public void Shutdown()
     {
         Updates.Stop();
+        _signatureTimer.Stop();
         _monitor.Dispose();
         _tempWatcher.Dispose();
         ClearPending();
@@ -462,23 +485,23 @@ public sealed class Controller
                 AddActivity(c, app, rules.HasAllowRule(path) ? "Blocked by another firewall rule" : "Blocked by your rule");
             return;
         }
-        if (rules.DestinationRuleFor(path, c.RemoteAddress) is { } covering)
+        if (rules.LimitedRuleFor(path, c.RemoteAddress, c.Protocol, c.RemotePort) is { } covering)
         {
             if (!RecentlyDecided(path))
-                AddActivity(c, app, covering.Allow ? "Blocked by another firewall rule" : $"Blocked by your rule for {covering.Destination!.Label}");
+                AddActivity(c, app, covering.Allow ? "Blocked by another firewall rule" : $"Blocked by your rule for {covering.ScopeLabel}");
             return;
         }
 
-        // A host or domain rule covers this connection's name but not yet this IP: add the IP to it.
-        if (rules.NameRules(path).Count > 0)
+        // A host or domain rule (for this port, if it has one) covers this connection's name but not yet this IP: add the IP to it.
+        if (rules.NameRules(path, c.Protocol, c.RemotePort).Count > 0)
         {
             var host = await HostNames.LookupAsync(c.RemoteAddress);
             if (!Settings.ProtectionEnabled) return;
             // The lookup can take seconds, and the rules may have changed meanwhile (the prompt answered,
             // this address added by an earlier attempt): then this attempt is stale.
             rules = Rules();
-            if (rules.HasDecision(path) || rules.DestinationRuleFor(path, c.RemoteAddress) != null) return;
-            var match = host == null ? null : rules.NameRules(path)
+            if (rules.HasDecision(path) || rules.LimitedRuleFor(path, c.RemoteAddress, c.Protocol, c.RemotePort) != null) return;
+            var match = host == null ? null : rules.NameRules(path, c.Protocol, c.RemotePort)
                 .Where(r => r.Destination!.Matches(host))
                 .OrderBy(r => r.Destination!.Scope == RuleScope.Host ? 0 : 1) // most specific first
                 .ThenByDescending(r => r.Destination!.Target.Length)
@@ -743,16 +766,26 @@ public sealed class Controller
         return null;
     }
 
+    /// <summary>Checks the program's signature, and what the prompt should warn about (see <see cref="ProgramWarnings"/>).</summary>
     async void LookUpSigner(PendingRequest request)
     {
+        var path = request.AppPath;
+        // An installer in a temp folder, or an update in a new folder, is new by nature; the prompt explains those.
+        var expectNew = request.InTempFolder || request.PreviousVersion != null;
         try
         {
-            request.SetSigner(await Task.Run(() => Signature.GetVerifiedSigner(request.AppPath)));
+            var (signature, warnings) = await Task.Run(() =>
+            {
+                var result = Signature.Check(path);
+                return (result, ProgramWarnings.For(path, result, expectNew));
+            });
+            request.SetSignature(signature, warnings);
         }
         catch (Exception ex)
         {
-            Log.Error($"Could not check the signature of {request.AppPath}", ex);
-            request.SetSigner(null); // checked, as far as the prompt is concerned: treated as unsigned
+            Log.Error($"Could not check the signature of {path}", ex);
+            // Checked, as far as the prompt is concerned: treated as having no valid signature.
+            request.SetSignature(new SignatureResult(null, SignatureStatus.Unknown), Array.Empty<string>());
         }
     }
 
@@ -908,7 +941,7 @@ public sealed class Controller
                 _justDecided[c.AppPath] = DateTime.UtcNow;
                 NotifyRulesChanged();
             }
-            AddActivity(c, app, rule.Allow ? $"New address for {label} · allowed, the app may retry" : $"Blocked by your rule for {label}", host);
+            AddActivity(c, app, rule.Allow ? $"New address for {label} · allowed, the app may retry" : $"Blocked by your rule for {rule.ScopeLabel}", host);
         }
         catch (Exception ex)
         {
@@ -983,16 +1016,18 @@ public sealed class Controller
                 Settings.LastPromptDuration = prompt.Duration;
                 SaveSettings();
             }
-            Decide(request, prompt.Decision, prompt.Scope, prompt.UntilQuit, prompt.Expires);
+            Decide(request, prompt.Decision, prompt.Scope, prompt.Port, prompt.UntilQuit, prompt.Expires);
             ShowNextPrompt();
         };
         _prompt = prompt;
         prompt.Show();
     }
 
+    /// <param name="scope">The destination picked; null or one without a destination for any address.</param>
+    /// <param name="port">The port picked; null for any port.</param>
     /// <param name="untilQuit">The rule is removed when the app quits.</param>
     /// <param name="expires">The rule is removed at this time ("for 1 hour").</param>
-    void Decide(PendingRequest request, PromptDecision decision, ScopeOption? scope, bool untilQuit, DateTime? expires)
+    void Decide(PendingRequest request, PromptDecision decision, ScopeOption? scope, RulePort? port, bool untilQuit, DateTime? expires)
     {
         if (decision == PromptDecision.Dismiss) return;
         // The prompt only offers it once the publisher is known to match; anything else stays undecided.
@@ -1025,7 +1060,7 @@ public sealed class Controller
                 var note = FirewallManager.SignerNote(request.Signer);
                 try
                 {
-                    if (destination == null)
+                    if (destination == null && port == null)
                     {
                         FirewallManager.SetAppRule(request.AppPath, request.DisplayName, allow, windowsComponent: false, temporary: untilQuit,
                             note: note, expires: expires);
@@ -1033,15 +1068,16 @@ public sealed class Controller
                     else
                     {
                         // The destination picked can be any the app tried, not just the latest attempt.
-                        var ruleName = FirewallManager.SetDestinationRule(request.AppPath, request.DisplayName, allow, destination,
-                            request.AddressesFor(destination, scope!.Address), untilQuit, expires, note);
-                        if (destination.Scope != RuleScope.Address) AddResolvedAddresses(ruleName, destination, scope.HostName);
+                        var addresses = destination == null ? null : request.AddressesFor(destination, scope!.Address);
+                        var ruleName = FirewallManager.SetLimitedRule(request.AppPath, request.DisplayName, allow, destination, port,
+                            addresses, untilQuit, expires, note);
+                        if (destination is { Scope: not RuleScope.Address }) AddResolvedAddresses(ruleName, destination, scope!.HostName);
                     }
                     if (untilQuit) TrackTemporary(request.AppPath);
                     if (expires != null) CheckExpiredRules();
                     _justDecided[request.AppPath] = DateTime.UtcNow;
                     InvalidateRules();
-                    var what = destination == null ? "this app" : destination.Label;
+                    var what = RuleScopeText.For(destination, port, any: "this app");
                     var address = destination == null ? request.RemoteAddress : scope!.Address;
                     var lifetime = untilQuit ? " until it quits" : expires is { } e ? $" until {TimeText.When(e)}" : "";
                     AddActivity(new BlockedConnection
@@ -1053,7 +1089,7 @@ public sealed class Controller
                     {
                         // Installers and updaters unpack to a new temp folder each run: a signed one you allow is
                         // allowed next time without asking (same file name and signer). Blocks aren't remembered.
-                        if (allow && destination == null && request.Signer != null) RememberInstaller(request);
+                        if (allow && destination == null && port == null && request.Signer != null) RememberInstaller(request);
                         if (allow) InstallerAllowed?.Invoke(this, request.DisplayName);
                     }
                     RulesChanged?.Invoke(this, EventArgs.Empty);
@@ -1080,11 +1116,11 @@ public sealed class Controller
         {
             var note = FirewallManager.SignerNote(request.Signer);
             // A whole-app rule replaces the app's other rules, so it goes first.
-            foreach (var rule in previous.Rules.OrderBy(r => r.Destination == null ? 0 : 1))
+            foreach (var rule in previous.Rules.OrderBy(r => r.IsLimited ? 1 : 0))
             {
-                if (rule.Destination is { } destination)
-                    FirewallManager.SetDestinationRule(request.AppPath, request.DisplayName, rule.Allow, destination, rule.Addresses,
-                        temporary: false, note: note);
+                if (rule.IsLimited)
+                    FirewallManager.SetLimitedRule(request.AppPath, request.DisplayName, rule.Allow, rule.Destination, rule.Port,
+                        rule.Addresses, temporary: false, note: note);
                 else
                     FirewallManager.SetAppRule(request.AppPath, request.DisplayName, rule.Allow, windowsComponent: false, note: note);
             }
@@ -1311,10 +1347,10 @@ public sealed class Controller
 
     /// <summary>
     /// Applies a change made in the Edit dialog and returns the name of the rule that now holds it.
-    ///   - Same destination: the rule is changed in place (action, and "until it quits" made permanent).
+    ///   - Same destination and port: the rule is changed in place (action, and "until it quits" made permanent).
     ///   - "Any connection": a whole-app rule replaces every rule the app has, as when answering the prompt.
-    ///   - Another destination: the new rule is made first and the old one removed after, so a failure leaves
-    ///     the old rule in place. A rule the app already had for that destination is replaced.
+    ///   - Another destination or port: the new rule is made first and the old one removed after, so a failure
+    ///     leaves the old rule in place. A rule the app already had for that destination and port is replaced.
     /// </summary>
     public async Task<string> EditRuleAsync(FirewallRuleInfo original, RuleEdit edit)
     {
@@ -1324,7 +1360,7 @@ public sealed class Controller
         string name;
         try
         {
-            if (RuleDestination.Same(original.Destination, edit.Destination))
+            if (RuleDestination.Same(original.Destination, edit.Destination) && Equals(original.Port, edit.Port))
             {
                 // Editing an automatic Windows rule makes it the user's decision, even with the same action.
                 if (original.Allow != edit.Allow || original.IsWindowsAuto) FirewallManager.ChangeRuleAction(original.Name, edit.Allow);
@@ -1332,29 +1368,33 @@ public sealed class Controller
                     FirewallManager.MakePermanent(original.Name);
                 name = original.Name;
             }
-            else if (edit.Destination is not { } destination)
+            else if (edit.Destination == null && edit.Port == null)
             {
                 name = FirewallManager.SetAppRule(path, app.DisplayName, edit.Allow, windowsComponent: false, temporary: edit.Temporary,
                     note: note, expires: edit.Expires);
             }
             else
             {
-                var addresses = destination.Scope == RuleScope.Address ? new List<string> { destination.Target } : new List<string>();
-                if (destination.Scope != RuleScope.Address)
+                List<string>? addresses = null;
+                if (edit.Destination is { } destination)
                 {
-                    // Widening (a host to its domain, say): the addresses collected so far still belong.
-                    if (original.Destination is { } old && destination.Covers(old)) addresses.AddRange(original.Addresses);
-                    addresses.AddRange(await ResolveAsync(new[] { destination.Target }));
-                    if (addresses.Count == 0)
-                        throw new InvalidOperationException($"No IP addresses were found for {destination.Target}, and Windows Firewall needs at least one. "
-                                                            + "Check the name, or try again once this PC is online.");
+                    addresses = destination.Scope == RuleScope.Address ? new List<string> { destination.Target } : new List<string>();
+                    if (destination.Scope != RuleScope.Address)
+                    {
+                        // Widening (a host to its domain, say), or only the port changing: the addresses collected so far still belong.
+                        if (original.Destination is { } old && destination.Covers(old)) addresses.AddRange(original.Addresses);
+                        addresses.AddRange(await ResolveAsync(new[] { destination.Target }));
+                        if (addresses.Count == 0)
+                            throw new InvalidOperationException($"No IP addresses were found for {destination.Target}, and Windows Firewall needs at least one. "
+                                                                + "Check the name, or try again once this PC is online.");
+                    }
                 }
                 var replaced = FirewallManager.GetPacketHoundRules()
                     .Where(r => FirewallManager.PathEquals(r.ApplicationName, path) && r.Name != original.Name
-                                && RuleDestination.Same(r.Destination, destination))
+                                && RuleDestination.Same(r.Destination, edit.Destination) && Equals(r.Port, edit.Port))
                     .ToList();
-                name = FirewallManager.SetDestinationRule(path, app.DisplayName, edit.Allow, destination, addresses, edit.Temporary,
-                    edit.Expires, note);
+                name = FirewallManager.SetLimitedRule(path, app.DisplayName, edit.Allow, edit.Destination, edit.Port, addresses,
+                    edit.Temporary, edit.Expires, note);
                 foreach (var r in replaced.Where(r => r.Name != name)) FirewallManager.RemoveRule(r.Name);
                 if (original.Name != name) FirewallManager.RemoveRule(original.Name);
             }
@@ -1370,7 +1410,7 @@ public sealed class Controller
         _justDecided[path] = DateTime.UtcNow;
         var lifetime = edit.Temporary ? " until it quits" : edit.Expires is { } e ? $" until {TimeText.When(e)}" : "";
         AddActivity(new BlockedConnection(), app,
-            $"You changed the rule · {(edit.Allow ? "allow" : "block")} {edit.Destination?.Label ?? "any connection"}{lifetime}");
+            $"You changed the rule · {(edit.Allow ? "allow" : "block")} {RuleScopeText.For(edit.Destination, edit.Port, any: "any connection")}{lifetime}");
         DropAnsweredRequest(path);
         return name;
     }
@@ -1412,10 +1452,155 @@ public sealed class Controller
         return removed;
     }
 
+    /// <summary>
+    /// Restores a backup. For each program in it, the rules it has now are replaced by the backup's; programs
+    /// that aren't in the backup keep theirs. Timed rules whose time is up are skipped. Installer/updater rules
+    /// are added, replacing ones for the same file name and signer.
+    /// </summary>
+    public RestoreResult RestoreRules(RuleBackup backup)
+    {
+        var now = DateTime.Now;
+        var restorable = backup.Rules.Where(r => r.IsRestorable).ToList();
+        var expired = restorable.Count(r => FirewallManager.ExpiresFrom(r.Description) <= now);
+        // One rule per name, as in the firewall (the last one in the file wins).
+        var rules = restorable.Where(r => !(FirewallManager.ExpiresFrom(r.Description) <= now))
+            .GroupBy(r => r.Name).Select(g => g.Last()).ToList();
+        var apps = rules.Select(r => FirewallManager.NormalizePath(r.Application)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        // Every rule is made first, so a damaged backup stops here, before any of the current rules are removed.
+        var prepared = new List<object>();
+        foreach (var rule in rules)
+        {
+            try
+            {
+                prepared.Add(FirewallManager.PrepareSavedRule(rule));
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidDataException($"The backup's rule “{rule.Name}” can't be made again ({ex.Message}). Nothing was changed.", ex);
+            }
+        }
+
+        var added = 0;
+        try
+        {
+            foreach (var old in FirewallManager.GetPacketHoundRules().Where(r => apps.Contains(r.ApplicationName)))
+                FirewallManager.RemoveRule(old.Name);
+            foreach (var rule in prepared)
+            {
+                FirewallManager.AddPreparedRule(rule);
+                added++;
+            }
+        }
+        finally
+        {
+            // Also after a failure part-way, so the list shows what's really there.
+            Log.Info($"Restored {added} of {rules.Count} rule(s) from a backup");
+            NotifyRulesChanged();
+        }
+
+        var installers = backup.InstallerRules.Where(r => r.FileName.Length > 0 && r.Signer.Length > 0).ToList();
+        foreach (var rule in installers)
+        {
+            Settings.SignedCopyRules.RemoveAll(r => r.Key == rule.Key);
+            Settings.SignedCopyRules.Add(rule);
+        }
+        if (installers.Count > 0)
+        {
+            SaveSettings();
+            RulesChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        CheckExpiredRules(); // the next timed rule may have changed
+        foreach (var path in apps) DropAnsweredRequest(path);
+        return new RestoreResult(added, installers.Count, expired);
+    }
+
     public void NotifyRulesChanged()
     {
         InvalidateRules();
         RulesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---------------------------------------------------------------- signatures of allowed programs
+
+    /// <summary>
+    /// Checks that programs you allowed are still signed by whoever signed them when you made their rules (recorded
+    /// for rules made from the prompt). Runs every few minutes; changes it hasn't reported before are noted in
+    /// Activity and announced.
+    /// </summary>
+    public async void CheckSignatures()
+    {
+        if (_checkingSignatures) return;
+        _checkingSignatures = true;
+        var again = false;
+        try
+        {
+            var expected = FirewallManager.GetPacketHoundRules()
+                .Where(r => !r.IsWindowsAuto && r.Enabled && r.Allow && !r.IsTemporary && r.Signer != null)
+                .GroupBy(r => r.ApplicationName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(r => r.Signer!).Distinct().Order(StringComparer.Ordinal).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+            var accepted = _signaturesAccepted;
+            var found = await Task.Run(() => _signatureMonitor.Check(expected));
+            // A signature accepted meanwhile changed what's expected: this result is stale.
+            if (accepted != _signaturesAccepted) again = true;
+            else ApplySignatureCheck(found);
+            // A mismatch seen for the first time is checked again soon, before it's reported.
+            if (_signatureMonitor.HasUnconfirmed && _signatureTimer.IsEnabled && _signatureTimer.Interval != SignatureConfirmDelay)
+            {
+                _signatureTimer.Stop();
+                _signatureTimer.Interval = SignatureConfirmDelay;
+                _signatureTimer.Start();
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not check the signatures of allowed programs", ex);
+        }
+        finally
+        {
+            _checkingSignatures = false;
+        }
+        if (again) CheckSignatures();
+    }
+
+    void ApplySignatureCheck(Dictionary<string, SignatureChange> found)
+    {
+        var news = found.Values.Where(c => !_signatureChanges.TryGetValue(c.Path, out var known) || !known.Equals(c)).ToList();
+        var gone = _signatureChanges.Keys.Any(path => !found.ContainsKey(path));
+        _signatureChanges = found;
+        foreach (var change in news)
+        {
+            Log.Info($"Signature of {change.Path} changed: was {change.RecordedText}, now it {change.NowText}");
+            AddNote(AppDetails.For(change.Path).DisplayName, change.Path, $"{change.StateText} · was {change.RecordedText}, now it {change.NowText}");
+        }
+        if (news.Count > 0 || gone) RulesChanged?.Invoke(this, EventArgs.Empty);
+        if (news.Count > 0) SignaturesChanged?.Invoke(this, news);
+    }
+
+    /// <summary>
+    /// The user trusts the program as it is now: its rules record its current signer, or (without a valid signature)
+    /// no signer, so it's no longer checked.
+    /// </summary>
+    public void AcceptSignature(string path)
+    {
+        if (!_signatureChanges.TryGetValue(path, out var change)) return;
+        _signaturesAccepted++;
+        try
+        {
+            foreach (var rule in FirewallManager.GetPacketHoundRules().Where(r => FirewallManager.PathEquals(r.ApplicationName, path) && r.Signer != null))
+                FirewallManager.SetRecordedSigner(rule.Name, change.Now.Signer);
+            _signatureChanges.Remove(path);
+        }
+        finally
+        {
+            // Also after a failure part-way: the next check finds what's left.
+            NotifyRulesChanged();
+        }
+        AddNote(AppDetails.For(path).DisplayName, path, change.Now.Signer is { } signer
+            ? $"You accepted the new signature · signed by {signer}"
+            : "You accepted it without a valid signature · its signature is no longer checked");
     }
 
     // ---------------------------------------------------------------- helpers

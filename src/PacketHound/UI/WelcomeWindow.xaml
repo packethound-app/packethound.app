@@ -1,0 +1,29 @@
+<Window x:Class="PacketHound.UI.WelcomeWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Welcome to PacketHound" Icon="/Assets/PacketHound.ico"
+        Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Window}" Foreground="{DynamicResource Ink}" FontFamily="Segoe UI" FontSize="13"
+        TextOptions.TextFormattingMode="Display">
+    <StackPanel Margin="24,22,24,20">
+        <TextBlock Text="Welcome to PacketHound" FontSize="19" FontWeight="SemiBold"/>
+        <TextBlock Margin="0,12,0,0" TextWrapping="Wrap" Text="With protection on, PacketHound:"/>
+        <TextBlock Margin="12,6,0,0" TextWrapping="Wrap" LineHeight="20">
+            • sets Windows Firewall to block outgoing connections by default,<LineBreak/>
+            • allows Windows itself automatically, and<LineBreak/>
+            • asks you to Allow or Block each other app the first time it connects.
+        </TextBlock>
+        <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12"
+                   Text="Each answer is saved as a normal Windows Firewall rule. You can pause protection or restore the original settings at any time."/>
+
+        <CheckBox x:Name="ProtectionBox" Margin="0,18,0,0" IsChecked="True" Content="Turn protection on now"/>
+        <CheckBox x:Name="StartBox" Margin="0,10,0,0" IsChecked="True" Content="Start PacketHound when I sign in"/>
+        <TextBlock Margin="22,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12"
+                   Text="Recommended: while PacketHound isn't running, apps without a rule stay blocked without asking."/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+            <Button Content="Continue" Style="{StaticResource PrimaryButton}" MinWidth="110" IsDefault="True" Click="Continue_Click"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

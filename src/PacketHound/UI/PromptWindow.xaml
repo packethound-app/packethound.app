@@ -73,6 +73,21 @@
         </Grid>
 
         <StackPanel Grid.Row="3">
+            <!-- Worth a closer look: an invalid signature, a Windows program's name elsewhere, an unusual place, a brand-new file -->
+            <Border x:Name="WarningNote" Margin="0,12,0,0" Padding="12,8" CornerRadius="6"
+                    Background="{DynamicResource AlertBackground}" BorderBrush="{DynamicResource AlertBorder}" BorderThickness="1" Visibility="Collapsed">
+                <ItemsControl x:Name="WarningList" Focusable="False">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,1">
+                                <TextBlock DockPanel.Dock="Left" Text="⚠" Foreground="{DynamicResource Danger}" Margin="0,0,8,0"/>
+                                <TextBlock Text="{Binding}" Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+
             <!-- Temporary-folder hint -->
             <Border x:Name="TempNote" Margin="0,12,0,0" Padding="12,8" CornerRadius="6"
                     Background="{DynamicResource NoteBackground}" BorderBrush="{DynamicResource NoteBorder}" BorderThickness="1" Visibility="Collapsed">
@@ -99,12 +114,17 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource Label}" Text="Applies to" VerticalAlignment="Center"/>
             <ComboBox x:Name="ScopeBox" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Options_Changed"
-                      DropDownClosed="Scope_DropDownClosed" MaxDropDownHeight="320"/>
-            <TextBlock x:Name="DurationLabel" Style="{StaticResource Label}" Grid.Row="1" Text="Duration" VerticalAlignment="Center"/>
-            <ComboBox x:Name="DurationBox" Grid.Row="1" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Options_Changed">
+                      DropDownClosed="Options_DropDownClosed" MaxDropDownHeight="320"/>
+            <!-- Hidden while the app has only tried connections without ports (ICMP) -->
+            <TextBlock x:Name="PortLabel" Style="{StaticResource Label}" Grid.Row="1" Text="Port" VerticalAlignment="Center" Visibility="Collapsed"/>
+            <ComboBox x:Name="PortBox" Grid.Row="1" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Options_Changed"
+                      DropDownClosed="Options_DropDownClosed" Visibility="Collapsed"/>
+            <TextBlock x:Name="DurationLabel" Style="{StaticResource Label}" Grid.Row="2" Text="Duration" VerticalAlignment="Center"/>
+            <ComboBox x:Name="DurationBox" Grid.Row="2" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Options_Changed">
                 <ComboBoxItem Content="Forever" Tag="Forever" IsSelected="True"/>
                 <ComboBoxItem x:Name="UntilQuitItem" Content="Until the app quits" Tag="UntilQuit"/>
                 <ComboBoxItem x:Name="HourItem" Content="For 1 hour" Tag="OneHour"/>

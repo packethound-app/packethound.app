@@ -77,30 +77,29 @@ public partial class App : Application
     void FirstRun()
     {
         ShowMain();
-        var answer = MessageBox.Show(_main!,
-            "PacketHound will:\n\n" +
-            "  • set Windows Firewall to block outgoing connections by default,\n" +
-            "  • allow Windows itself automatically, and\n" +
-            "  • ask you to Allow or Block each other app the first time it connects.\n\n" +
-            "Each answer is saved as a normal Windows Firewall rule. You can pause protection or restore the original settings at any time.\n\n" +
-            "Turn protection on now?",
-            "Welcome to PacketHound", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        // Closed without Continue: nothing changes, and the welcome comes back next time.
+        var welcome = new WelcomeWindow { Owner = _main };
+        if (welcome.ShowDialog() != true) return;
 
         _controller!.Settings.FirstRunCompleted = true;
         _controller.Settings.Save();
-        if (answer != MessageBoxResult.Yes) return;
-
         try
         {
-            _controller.EnableProtection();
-            if (MessageBox.Show(_main!, "Start PacketHound automatically when you sign in?\n\nWithout it, apps that don't have a rule yet stay blocked (silently) whenever PacketHound isn't running.",
-                    "PacketHound", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                AutoStart.Enable();
+            if (welcome.TurnOnProtection) _controller.EnableProtection();
         }
         catch (Exception ex)
         {
-            Log.Error("First-run setup failed", ex);
-            MessageBox.Show(_main!, "Setup failed: " + ex.Message, "PacketHound", MessageBoxButton.OK, MessageBoxImage.Error);
+            Log.Error("Could not turn protection on at first run", ex);
+            MessageBox.Show(_main!, "Could not turn protection on: " + ex.Message, "PacketHound", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        try
+        {
+            if (welcome.StartAtSignIn) AutoStart.Enable();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not add the startup task at first run", ex);
+            MessageBox.Show(_main!, "Could not set PacketHound to start when you sign in: " + ex.Message, "PacketHound", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         _main?.Reload();
     }

@@ -35,6 +35,9 @@
     <SolidColorBrush x:Key="NoteBackground" Color="#FFFBEB"/>
     <SolidColorBrush x:Key="NoteBorder" Color="#FCD34D"/>
     <SolidColorBrush x:Key="NoteLine" Color="#FDE68A"/>
+    <!-- Red note (warnings about the program in the prompt) -->
+    <SolidColorBrush x:Key="AlertBackground" Color="#FEF2F2"/>
+    <SolidColorBrush x:Key="AlertBorder" Color="#FCA5A5"/>
     <!-- Blue note ("same as before") -->
     <SolidColorBrush x:Key="InfoBackground" Color="#EFF6FF"/>
     <SolidColorBrush x:Key="InfoBorder" Color="#BFDBFE"/>

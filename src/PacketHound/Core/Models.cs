@@ -11,10 +11,10 @@ namespace PacketHound.Core;
 public enum PromptDecision { Later, Allow, Block, Dismiss, SameAsBefore }
 
 /// <summary>
-/// A rule as changed in the Edit dialog. Destination is null for "Any connection". Temporary: until the app
-/// quits; Expires: a timed rule's end.
+/// A rule as changed in the Edit dialog. Destination is null for any address, Port null for any port (both null:
+/// "Any connection"). Temporary: until the app quits; Expires: a timed rule's end.
 /// </summary>
-public sealed record RuleEdit(bool Allow, RuleDestination? Destination, bool Temporary, DateTime? Expires);
+public sealed record RuleEdit(bool Allow, RuleDestination? Destination, RulePort? Port, bool Temporary, DateTime? Expires);
 
 public static class TimeText
 {
@@ -35,19 +35,15 @@ public sealed record ScopeOption(string Label, RuleDestination? Destination, str
     public override string ToString() => Label;
 }
 
+/// <summary>One entry in the prompt's "Port" list. Port is null for "Any port".</summary>
+public sealed record PortOption(string Label, RulePort? Port)
+{
+    public override string ToString() => Label;
+}
+
 /// <summary>An app waiting for the user's Allow/Block decision. Updated as more attempts arrive.</summary>
 public sealed class PendingRequest : INotifyPropertyChanged
 {
-    static readonly Dictionary<int, string> WellKnownPorts = new()
-    {
-        [20] = "FTP data", [21] = "FTP", [22] = "SSH", [23] = "Telnet", [25] = "SMTP", [53] = "DNS",
-        [67] = "DHCP", [80] = "HTTP", [110] = "POP3", [123] = "NTP", [137] = "NetBIOS", [143] = "IMAP",
-        [161] = "SNMP", [389] = "LDAP", [443] = "HTTPS", [445] = "SMB", [465] = "SMTPS", [587] = "SMTP",
-        [853] = "DNS over TLS", [993] = "IMAPS", [995] = "POP3S", [1194] = "OpenVPN", [1900] = "SSDP",
-        [3389] = "Remote Desktop", [3478] = "STUN", [5353] = "mDNS", [5355] = "LLMNR", [8080] = "HTTP alt",
-        [8443] = "HTTPS alt",
-    };
-
     public PendingRequest(AppDetails app, BlockedConnection first)
     {
         App = app;
@@ -63,15 +59,21 @@ public sealed class PendingRequest : INotifyPropertyChanged
     public string FileName => System.IO.Path.GetFileName(AppPath);
 
     /// <summary>Verified Authenticode signer, filled in shortly after the request is created (null: unsigned or not checked yet).</summary>
-    public string? Signer { get; private set; }
+    public string? Signer => Signature?.Signer;
 
-    /// <summary>The signature has been checked (so a null <see cref="Signer"/> means unsigned).</summary>
-    public bool SignerChecked { get; private set; }
+    /// <summary>The signature has been checked (so a null <see cref="Signer"/> means it has no valid signature).</summary>
+    public bool SignerChecked => Signature != null;
 
-    public void SetSigner(string? signer)
+    /// <summary>The result of the signature check; null until it's done.</summary>
+    public SignatureResult? Signature { get; private set; }
+
+    /// <summary>Things about the program worth a closer look before allowing it (see <see cref="ProgramWarnings"/>), worst first.</summary>
+    public IReadOnlyList<string> Warnings { get; private set; } = Array.Empty<string>();
+
+    public void SetSignature(SignatureResult signature, IReadOnlyList<string> warnings)
     {
-        Signer = signer;
-        SignerChecked = true;
+        Signature = signature;
+        Warnings = warnings;
         Changed();
     }
 
@@ -119,6 +121,8 @@ public sealed class PendingRequest : INotifyPropertyChanged
     public string PublisherText =>
         !SignerChecked ? $"{Publisher} · checking signature…"
         : Signer != null ? $"{Signer} · verified signature"
+        : Signature?.Status == SignatureStatus.Invalid ? $"{Publisher} · signature not valid"
+        : Signature?.Status == SignatureStatus.Unknown ? $"{Publisher} · signature couldn't be checked"
         : $"{Publisher} · not signed";
     public DateTime FirstSeen { get; }
 
@@ -136,7 +140,7 @@ public sealed class PendingRequest : INotifyPropertyChanged
     {
         get
         {
-            var service = WellKnownPorts.TryGetValue(RemotePort, out var s) ? $" ({s})" : "";
+            var service = RulePort.ServiceName(RemotePort) is { } s ? $" ({s})" : "";
             var port = RemotePort > 0 ? $"{ProtocolName} port {RemotePort}{service}" : ProtocolName;
             return HostName != null ? $"{RemoteAddress}  ·  {port}" : port;
         }
@@ -187,6 +191,12 @@ public sealed class PendingRequest : INotifyPropertyChanged
 
     public int PortFor(string address) => _destinations.FirstOrDefault(d => d.Address == address)?.Port ?? RemotePort;
 
+    // The TCP and UDP ports it tried, offered under "Port" in the order first tried.
+    const int MaxPorts = 10;
+    readonly List<RulePort> _ports = new();
+
+    public IReadOnlyList<RulePort> Ports => _ports;
+
     DateTime? _snoozedUntil;
 
     /// <summary>After "Decide later": when to ask again. Null once that time has passed (or while in the prompt queue).</summary>
@@ -210,6 +220,8 @@ public sealed class PendingRequest : INotifyPropertyChanged
         var seen = _destinations.FirstOrDefault(d => d.Address == c.RemoteAddress);
         if (seen == null && _destinations.Count < MaxDestinations) _destinations.Add(seen = new SeenDestination(c.RemoteAddress));
         if (seen != null) seen.Port = c.RemotePort;
+        if (RulePort.ForConnection(c.Protocol, c.RemotePort) is { } port && !_ports.Contains(port) && _ports.Count < MaxPorts)
+            _ports.Add(port);
         if (c.RemoteAddress != RemoteAddress) HostName = seen?.HostName;
         RemoteAddress = c.RemoteAddress;
         RemotePort = c.RemotePort;
@@ -269,6 +281,12 @@ public sealed class RuleRow
     public SignedCopyRule? SignedCopy { get; init; }
     public ProgramState Program { get; init; }
     public bool IsMissing => Program == ProgramState.Missing;
+
+    /// <summary>The program you allowed is no longer signed by whoever signed it when you made its rule (null: no change found).</summary>
+    public SignatureChange? SignatureChange { get; init; }
+
+    /// <summary>Tinted in the list: the program is gone, or its signature changed.</summary>
+    public bool NeedsAttention => IsMissing || SignatureChange != null;
     public bool IsWindowsAuto => Rule?.IsWindowsAuto == true;
     public string Name => Rule?.Name ?? "signed:" + SignedCopy!.Key;
     public string AppName => Rule?.DisplayName ?? SignedCopy!.DisplayName;
@@ -280,19 +298,21 @@ public sealed class RuleRow
     public string? CannotEditReason =>
         SignedCopy != null ? "Installer and updater rules can only be switched between Allow and Block."
         : IsMissing ? "This program is no longer on this PC, so the rule does nothing."
-        : Rule!.Destination == null && Rule.IsScoped ? "This rule only covers some connections (certain ports or protocols), which PacketHound can't edit."
+        : Rule!.HasOtherConditions ? "This rule only covers some connections (port ranges, services or addresses set outside PacketHound), which PacketHound can't edit."
         : null;
 
     public bool CanEdit => CannotEditReason == null;
 
     public string AppliesTo => Rule == null ? "Any connection"
-        : Rule.Destination?.Label ?? (Rule.IsScoped ? "Some connections" : "Any connection");
+        : Rule.HasOtherConditions && !Rule.IsLimited ? "Some connections"
+        : Rule.ScopeLabel;
     public DateTime? CreatedDate => Rule?.Created ?? SignedCopy!.Created;
     public string Created => CreatedDate?.ToString("g") ?? "";
     public string State =>
         Rule == null ? ""
         : IsMissing ? "Program not found"
         : Program == ProgramState.DriveUnavailable ? "Drive not connected"
+        : SignatureChange != null ? SignatureChange.StateText
         : !Rule.Enabled ? "Disabled"
         : Rule.IsTemporary ? "Until app quits"
         : Rule.Expires is { } expires ? $"Until {TimeText.When(expires)}" : "";
@@ -301,6 +321,8 @@ public sealed class RuleRow
     {
         ProgramState.Missing => "This program is no longer on this PC, so the rule does nothing. Use “Remove missing” to delete it.",
         ProgramState.DriveUnavailable => "The drive this program is on isn't connected right now.",
+        _ when SignatureChange is { } change => change.Explanation
+            + " If you didn't expect this program to change, block it. If it's an update you trust, select the rule and click “Accept new signature”.",
         _ when SignedCopy != null => "This installer or updater runs from a new temporary folder each time. Your answer applies to every copy in a temporary folder with the same file name and a valid signature from the same publisher.",
         _ => null,
     };

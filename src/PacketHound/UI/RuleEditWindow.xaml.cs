@@ -52,6 +52,9 @@ public partial class RuleEditWindow : Window
         ActionBox.SelectedIndex = rule.Allow ? 0 : 1;
         ScopeBox.SelectedIndex = d == null ? 0 : (int)d.Scope + 1;
         ShowTarget();
+        PortScopeBox.SelectedIndex = rule.Port?.Protocol switch { RulePort.Tcp => 1, RulePort.Udp => 2, _ => 0 };
+        PortNumberBox.Text = rule.Port?.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        PortNumberBox.Visibility = rule.Port != null ? Visibility.Visible : Visibility.Collapsed;
 
         // A copy in a temp folder is gone after this run, so its rule can't usefully stay.
         if (rule.IsTemporary && !TempFolders.Contains(rule.ApplicationName))
@@ -90,6 +93,19 @@ public partial class RuleEditWindow : Window
     public string? SavedRuleName { get; private set; }
 
     RuleScope? SelectedScope => ScopeBox.SelectedIndex <= 0 ? null : (RuleScope)(ScopeBox.SelectedIndex - 1);
+
+    /// <summary>The protocol of "Only this TCP/UDP port"; null for "Any port".</summary>
+    int? SelectedPortProtocol => PortScopeBox.SelectedIndex switch { 1 => RulePort.Tcp, 2 => RulePort.Udp, _ => null };
+
+    void PortScope_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        PortNumberBox.Visibility = SelectedPortProtocol != null ? Visibility.Visible : Visibility.Collapsed;
+        Refresh();
+        if (PortNumberBox.IsVisible && PortNumberBox.Text.Length == 0) PortNumberBox.Focus();
+    }
+
+    void Port_TextChanged(object sender, TextChangedEventArgs e) => Refresh();
 
     async void SuggestName(string ip)
     {
@@ -139,26 +155,39 @@ public partial class RuleEditWindow : Window
 
     void Option_Changed(object sender, RoutedEventArgs e) => Refresh();
 
-    /// <summary>The rule as currently filled in; null while the destination isn't valid.</summary>
-    RuleEdit? CurrentEdit(out string? error)
+    /// <summary>
+    /// The rule as currently filled in; null while the destination or port isn't valid, with the reasons in
+    /// <paramref name="targetError"/> and <paramref name="portError"/> (null too while nothing has been typed).
+    /// </summary>
+    RuleEdit? CurrentEdit(out string? targetError, out string? portError)
     {
-        error = null;
+        targetError = portError = null;
         RuleDestination? destination = null;
-        if (SelectedScope is { } scope && (destination = RuleDestination.Parse(scope, TargetBox.Text, out error)) == null) return null;
+        RulePort? port = null;
+        var valid = true;
+        if (SelectedScope is { } scope && (destination = RuleDestination.Parse(scope, TargetBox.Text, out targetError)) == null) valid = false;
+        if (SelectedPortProtocol is { } protocol && (port = RulePort.Parse(protocol, PortNumberBox.Text, out portError)) == null)
+        {
+            valid = false;
+            if (PortNumberBox.Text.Trim().Length == 0) portError = null; // nothing typed yet: no complaint
+        }
+        if (!valid) return null;
         var keep = KeepBox.IsChecked == true;
-        return new RuleEdit(ActionBox.SelectedIndex == 0, destination, _rule.IsTemporary && !keep, keep ? null : _rule.Expires);
+        return new RuleEdit(ActionBox.SelectedIndex == 0, destination, port, _rule.IsTemporary && !keep, keep ? null : _rule.Expires);
     }
 
     bool IsChange(RuleEdit edit) =>
         edit.Allow != _rule.Allow || edit.Temporary != _rule.IsTemporary || edit.Expires != _rule.Expires
-        || !RuleDestination.Same(edit.Destination, _rule.Destination);
+        || !RuleDestination.Same(edit.Destination, _rule.Destination) || !Equals(edit.Port, _rule.Port);
 
     void Refresh()
     {
         if (_loading) return;
-        var edit = CurrentEdit(out var error);
+        var edit = CurrentEdit(out var error, out var portError);
         TargetError.Text = error ?? "";
         TargetError.Visibility = error != null ? Visibility.Visible : Visibility.Collapsed;
+        PortError.Text = portError ?? "";
+        PortError.Visibility = portError != null ? Visibility.Visible : Visibility.Collapsed;
         SaveError.Visibility = Visibility.Collapsed;
         SaveButton.IsEnabled = edit != null && IsChange(edit);
 
@@ -170,12 +199,16 @@ public partial class RuleEditWindow : Window
 
     string Describe(RuleEdit edit)
     {
+        var port = edit.Port;
         var text = edit.Destination?.Scope switch
         {
-            null => $"Covers every connection {_appName} makes.",
-            RuleScope.Address => "Covers only this IP address. Connections anywhere else will ask again.",
+            null when port == null => $"Covers every connection {_appName} makes.",
+            null => $"Covers only connections to {port!.Label}. Connections to other ports will ask again.",
+            RuleScope.Address => "Covers only this IP address" + (port != null ? $", on {port.Label}" : "")
+                                 + ". Connections anywhere else will ask again.",
             _ => "Windows Firewall only matches IP addresses, so PacketHound looks up this name's addresses when you save, "
-                 + "and adds new ones as the program connects to them. Connections anywhere else will ask again.",
+                 + "and adds new ones as the program connects to them." + (port != null ? $" Only {port.Label} is covered." : "")
+                 + " Connections anywhere else will ask again.",
         };
         if (edit.Temporary) text += $" The rule is removed when {_appName} quits, or when PacketHound exits.";
         else if (edit.Expires is { } expires) text += $" The rule is removed at {TimeText.When(expires)}.";
@@ -188,13 +221,14 @@ public partial class RuleEditWindow : Window
         if (_rule.IsWindowsAuto)
             warnings.Add("This rule was made automatically for a Windows component. Saving makes it your own decision.");
 
-        if (edit.Destination == null && _rule.Destination != null && _otherRules.Count > 0)
+        var anyConnection = edit.Destination == null && edit.Port == null;
+        if (anyConnection && _rule.IsLimited && _otherRules.Count > 0)
             warnings.Add($"“Any connection” replaces this app's other {(_otherRules.Count == 1 ? "rule" : $"{_otherRules.Count} rules")}: "
                          + Describe(_otherRules) + ".");
 
-        if (edit.Destination != null && !RuleDestination.Same(edit.Destination, _rule.Destination))
+        if (!anyConnection && !(RuleDestination.Same(edit.Destination, _rule.Destination) && Equals(edit.Port, _rule.Port)))
         {
-            var replaced = _otherRules.Where(r => RuleDestination.Same(r.Destination, edit.Destination)).ToList();
+            var replaced = _otherRules.Where(r => RuleDestination.Same(r.Destination, edit.Destination) && Equals(r.Port, edit.Port)).ToList();
             if (replaced.Count > 0) warnings.Add($"This replaces your existing rule: {Describe(replaced)}.");
         }
         return warnings;
@@ -204,13 +238,13 @@ public partial class RuleEditWindow : Window
     {
         const int listed = 4;
         var text = string.Join(", ", rules.Take(listed).Select(r =>
-            $"{(r.Allow ? "allow" : "block")} {r.Destination?.Label ?? "any connection"}"));
+            $"{(r.Allow ? "allow" : "block")} {RuleScopeText.For(r.Destination, r.Port, "any connection")}"));
         return rules.Count > listed ? $"{text} and {rules.Count - listed} more" : text;
     }
 
     async void Save_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentEdit(out _) is not { } edit || !IsChange(edit)) return;
+        if (CurrentEdit(out _, out _) is not { } edit || !IsChange(edit)) return;
         _saving = true;
         SaveButton.IsEnabled = CancelButton.IsEnabled = false;
         SaveButton.Content = "Saving…";

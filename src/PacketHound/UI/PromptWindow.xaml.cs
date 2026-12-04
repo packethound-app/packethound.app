@@ -34,7 +34,8 @@ public partial class PromptWindow : Window
             DurationBox.Visibility = DurationLabel.Visibility = Visibility.Collapsed;
         }
         if (request.ShowsCommandLine) CommandLabel.Visibility = CommandBox.Visibility = Visibility.Visible;
-        BuildScopeOptions();
+        BuildOptions();
+        UpdateWarnings();
         UpdateTempNote();
         UpdatePreviousNote();
         _copiedTimer.Tick += (_, _) => { _copiedTimer.Stop(); CopyRun.Text = "Copy"; };
@@ -60,6 +61,9 @@ public partial class PromptWindow : Window
     /// <summary>What the rule covers, as selected when Allow or Block was clicked.</summary>
     public ScopeOption? Scope { get; private set; }
 
+    /// <summary>The port the rule is limited to, as selected when Allow or Block was clicked; null for any port.</summary>
+    public RulePort? Port { get; private set; }
+
     /// <summary>The rule should be removed when the app quits.</summary>
     public bool UntilQuit { get; private set; }
 
@@ -71,10 +75,23 @@ public partial class PromptWindow : Window
 
     void OnRequestChanged(object? sender, PropertyChangedEventArgs e)
     {
-        BuildScopeOptions();
+        BuildOptions();
+        UpdateWarnings();
         UpdateTempNote();
         UpdatePreviousNote();
     }
+
+    /// <summary>Shows what's worth a closer look about the program (found with the signature check, a moment after opening).</summary>
+    void UpdateWarnings()
+    {
+        var warnings = _request.Warnings;
+        if (WarningList.ItemsSource is IEnumerable<string> shown && shown.SequenceEqual(warnings)) return;
+        WarningList.ItemsSource = warnings;
+        WarningNote.Visibility = warnings.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    RuleDestination? SelectedDestination => (ScopeBox.SelectedItem as ScopeOption)?.Destination;
+    RulePort? SelectedPort => (PortBox.SelectedItem as PortOption)?.Port;
 
     /// <summary>
     /// When an earlier version of this app (in another versioned folder) has rules: offers to keep them. Not when
@@ -86,10 +103,10 @@ public partial class PromptWindow : Window
         PreviousNote.Visibility = Visibility.Visible;
 
         var rules = previous.Rules;
-        var what = rules.Count == 1 && rules[0].Destination == null
+        var what = rules.Count == 1 && !rules[0].IsLimited
             ? $"You {(rules[0].Allow ? "allowed" : "blocked")} the earlier version ({previous.FolderName}) for any connection."
-            : $"You made {rules.Count} rules for the earlier version ({previous.FolderName}): "
-              + string.Join(", ", rules.Take(3).Select(r => $"{(r.Allow ? "allow" : "block")} {r.Destination?.Label ?? "any connection"}"))
+            : $"You made {(rules.Count == 1 ? "a rule" : $"{rules.Count} rules")} for the earlier version ({previous.FolderName}): "
+              + string.Join(", ", rules.Take(3).Select(r => $"{(r.Allow ? "allow" : "block")} {RuleScopeText.For(r.Destination, r.Port, "any connection")}"))
               + (rules.Count > 3 ? $" and {rules.Count - 3} more." : ".");
 
         var differentPublisher = previous.Signer != null && _request.SignerChecked && _request.Signer != previous.Signer;
@@ -110,7 +127,7 @@ public partial class PromptWindow : Window
     void UpdateTempNote()
     {
         if (!_request.InTempFolder) return;
-        var remembered = _request.Signer != null && (ScopeBox.SelectedItem as ScopeOption)?.Destination == null;
+        var remembered = _request.Signer != null && SelectedDestination == null && SelectedPort == null;
         TempText.Text = "This looks like an installer or updater."
                         + (remembered ? " If you allow it, PacketHound will remember that the next time it runs." : "");
     }
@@ -119,16 +136,34 @@ public partial class PromptWindow : Window
 
     /// <summary>
     /// Fills "Applies to" with every destination the app has tried while waiting (its IP, and its host and domain
-    /// once the name is known), in the order first tried. Rebuilt as attempts and names arrive, but never while
-    /// the list is open, and the choice stays on the exact destination picked.
+    /// once the name is known), and "Port" with every TCP and UDP port it tried, in the order first tried. Rebuilt
+    /// as attempts and names arrive, but never while a list is open, and the choices stay on the exact ones picked.
     /// </summary>
-    void BuildScopeOptions()
+    void BuildOptions()
     {
-        if (ScopeBox.IsDropDownOpen)
+        if (ScopeBox.IsDropDownOpen || PortBox.IsDropDownOpen)
         {
             _rebuildWhenClosed = true;
             return;
         }
+        BuildScopeOptions();
+        BuildPortOptions();
+    }
+
+    void BuildPortOptions()
+    {
+        var options = new List<PortOption> { new("Any port", null) };
+        options.AddRange(_request.Ports.Select(p => new PortOption($"Only {p.Label}", p)));
+        PortLabel.Visibility = PortBox.Visibility = options.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+
+        if (PortBox.ItemsSource is IEnumerable<PortOption> current && current.SequenceEqual(options)) return;
+        var picked = SelectedPort;
+        PortBox.ItemsSource = options;
+        PortBox.SelectedItem = options.FirstOrDefault(o => Equals(o.Port, picked)) ?? options[0];
+    }
+
+    void BuildScopeOptions()
+    {
         var options = new List<ScopeOption> { new("Any connection", null, "", null) };
         void Add(string label, RuleDestination destination, string address, string? host)
         {
@@ -147,29 +182,33 @@ public partial class PromptWindow : Window
         }
 
         if (ScopeBox.ItemsSource is IEnumerable<ScopeOption> current && current.SequenceEqual(options)) return;
-        var picked = (ScopeBox.SelectedItem as ScopeOption)?.Destination;
+        var picked = SelectedDestination;
         ScopeBox.ItemsSource = options;
         ScopeBox.SelectedItem = options.FirstOrDefault(o => RuleDestination.Same(o.Destination, picked)) ?? options[0];
     }
 
-    void Scope_DropDownClosed(object? sender, EventArgs e)
+    void Options_DropDownClosed(object? sender, EventArgs e)
     {
         if (!_rebuildWhenClosed) return;
         _rebuildWhenClosed = false;
-        BuildScopeOptions();
+        BuildOptions();
     }
 
     void Options_Changed(object sender, SelectionChangedEventArgs e)
     {
-        if (NoteText == null || ScopeBox == null || DurationBox == null || TempText == null) return; // still loading
+        if (NoteText == null || ScopeBox == null || PortBox == null || DurationBox == null || TempText == null) return; // still loading
         UpdateTempNote();
 
-        var text = (ScopeBox.SelectedItem as ScopeOption)?.Destination switch
+        var port = SelectedPort;
+        var text = SelectedDestination switch
         {
-            null => "Your choice is saved as a Windows Firewall rule for every connection this program makes.",
-            { Scope: RuleScope.Address } => "Your choice covers only this IP address. Connections anywhere else will ask again.",
+            null when port == null => "Your choice is saved as a Windows Firewall rule for every connection this program makes.",
+            null => $"Your choice covers only connections to {port!.Label}. Connections to other ports will ask again.",
+            { Scope: RuleScope.Address } => "Your choice covers only this IP address" + (port != null ? $", on {port.Label}" : "")
+                                            + ". Connections anywhere else will ask again.",
             _ => "Windows Firewall only matches IP addresses, so PacketHound adds this name's addresses to the rule "
-                 + "as the program connects to them. Connections anywhere else will ask again.",
+                 + "as the program connects to them." + (port != null ? $" Only {port.Label} is covered." : "")
+                 + " Connections anywhere else will ask again.",
         };
         if (DurationBox.SelectedItem == UntilQuitItem && !_request.InTempFolder)
             text += $" The rule is removed when {_request.DisplayName} quits, or when PacketHound exits.";
@@ -247,6 +286,7 @@ public partial class PromptWindow : Window
     {
         Decision = decision;
         Scope = ScopeBox.SelectedItem as ScopeOption;
+        Port = SelectedPort;
         UntilQuit = DurationBox.SelectedItem == UntilQuitItem;
         Expires = ExpiresFor(DurationBox.SelectedItem);
         Duration = DurationBox.SelectedItem is ComboBoxItem { Tag: string tag } && Enum.TryParse<PromptDuration>(tag, out var d)

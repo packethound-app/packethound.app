@@ -28,6 +28,8 @@
     <SolidColorBrush x:Key="NoteBackground" Color="#332A12"/>
     <SolidColorBrush x:Key="NoteBorder" Color="#7A5D14"/>
     <SolidColorBrush x:Key="NoteLine" Color="#594513"/>
+    <SolidColorBrush x:Key="AlertBackground" Color="#3A2023"/>
+    <SolidColorBrush x:Key="AlertBorder" Color="#8A3A40"/>
     <SolidColorBrush x:Key="InfoBackground" Color="#172238"/>
     <SolidColorBrush x:Key="InfoBorder" Color="#294A80"/>
 </ResourceDictionary>

@@ -30,6 +30,8 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource Label}" Text="Action" VerticalAlignment="Center"/>
             <ComboBox x:Name="ActionBox" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Option_Changed">
@@ -48,7 +50,19 @@
                      Visibility="Collapsed" TextChanged="Target_TextChanged"/>
             <TextBlock x:Name="TargetError" Grid.Row="3" Grid.Column="1" Margin="0,2,0,0" Foreground="{DynamicResource Danger}"
                        FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
-            <CheckBox x:Name="KeepBox" Grid.Row="4" Grid.Column="1" Margin="0,8,0,0" Visibility="Collapsed" Click="Option_Changed"/>
+            <TextBlock Style="{StaticResource Label}" Grid.Row="4" Text="Port" VerticalAlignment="Center"/>
+            <DockPanel Grid.Row="4" Grid.Column="1">
+                <TextBox x:Name="PortNumberBox" DockPanel.Dock="Right" Width="90" Margin="8,3,0,3" Padding="6,5" VerticalContentAlignment="Center"
+                         Visibility="Collapsed" TextChanged="Port_TextChanged" ToolTip="The remote port: 443 for HTTPS, say."/>
+                <ComboBox x:Name="PortScopeBox" Margin="0,3" Padding="8,5" SelectionChanged="PortScope_Changed">
+                    <ComboBoxItem Content="Any port"/>
+                    <ComboBoxItem Content="Only this TCP port"/>
+                    <ComboBoxItem Content="Only this UDP port"/>
+                </ComboBox>
+            </DockPanel>
+            <TextBlock x:Name="PortError" Grid.Row="5" Grid.Column="1" Margin="0,2,0,0" Foreground="{DynamicResource Danger}"
+                       FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
+            <CheckBox x:Name="KeepBox" Grid.Row="6" Grid.Column="1" Margin="0,8,0,0" Visibility="Collapsed" Click="Option_Changed"/>
         </Grid>
 
         <!-- Addresses a host or domain rule has collected -->

@@ -261,11 +261,13 @@ public partial class MainWindow : Window
         {
             var selected = RulesGrid.SelectedItems.Cast<RuleRow>().Select(r => r.Name).ToHashSet();
             var programs = new Dictionary<string, ProgramState>(StringComparer.OrdinalIgnoreCase);
+            var signatures = _controller.SignatureChanges;
             var rows = FirewallManager.GetPacketHoundRules().Select(r => new RuleRow
             {
                 Rule = r,
                 Program = programs.TryGetValue(r.ApplicationName, out var state)
                     ? state : programs[r.ApplicationName] = ProgramPresence.Check(r.ApplicationName),
+                SignatureChange = r.IsWindowsAuto ? null : signatures.GetValueOrDefault(r.ApplicationName),
             }).ToList();
             rows.AddRange(_controller.SignedCopyRules.Select(s => new RuleRow { SignedCopy = s }));
             RulesGrid.ItemsSource = rows;
@@ -332,7 +334,39 @@ public partial class MainWindow : Window
             ShowError("Could not delete all of the rules", ex);
         }
     }
-    void Refresh_Click(object sender, RoutedEventArgs e) { _controller.InvalidateRules(); LoadRules(); UpdateStatus(); }
+    void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        _controller.InvalidateRules();
+        LoadRules();
+        UpdateStatus();
+        _controller.CheckSignatures(); // reloads the list again if it finds something new
+    }
+
+    /// <summary>The selected rules' programs that changed since their rules were made, one each.</summary>
+    List<SignatureChange> SelectedSignatureChanges() =>
+        RulesGrid.SelectedItems.Cast<RuleRow>().Select(r => r.SignatureChange).OfType<SignatureChange>()
+            .DistinctBy(c => c.Path, StringComparer.OrdinalIgnoreCase).ToList();
+
+    void AcceptSignature_Click(object sender, RoutedEventArgs e)
+    {
+        var changes = SelectedSignatureChanges();
+        if (changes.Count == 0) return;
+        var list = string.Join("\n\n", changes.Select(c => $"•  {AppDetails.For(c.Path).DisplayName}  ({c.Path})\n    Was {c.RecordedText}; now it {c.NowText}."));
+        var unsigned = changes.Any(c => c.Now.Signer == null)
+            ? "\n\nA program without a valid signature isn't checked again after this." : "";
+        if (MessageBox.Show(this,
+                $"Accept {(changes.Count == 1 ? "this program" : "these programs")} as {(changes.Count == 1 ? "it is" : "they are")} now?\n\n{list}\n\n"
+                + $"Only do this if you expected the change, such as an update from the same company under a new name.{unsigned}",
+                "Accept new signature", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        try
+        {
+            foreach (var change in changes) _controller.AcceptSignature(change.Path);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Could not accept the new signature", ex);
+        }
+    }
 
     void Allow_Click(object sender, RoutedEventArgs e) => ChangeSelected(allow: true);
     void Block_Click(object sender, RoutedEventArgs e) => ChangeSelected(allow: false);
@@ -384,6 +418,7 @@ public partial class MainWindow : Window
     void RulesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         var rows = RulesGrid.SelectedItems.Cast<RuleRow>().ToList();
+        AcceptSignatureButton.Visibility = rows.Any(r => r.SignatureChange != null) ? Visibility.Visible : Visibility.Collapsed;
         EditButton.IsEnabled = rows.Count == 1 && rows[0].CanEdit;
         EditButton.ToolTip = rows.Count switch
         {
@@ -522,6 +557,7 @@ public partial class MainWindow : Window
         DecideNowItem.IsEnabled = _controller.IsUndecided(entry.AppPath);
         CopyAddressItem.IsEnabled = entry.RemoteAddress.Length > 0;
         CopyHostItem.IsEnabled = entry.HostName != null;
+        BlockHostItem.IsEnabled = entry.HostName != null;
     }
 
     void ActivityDecideNow_Click(object sender, RoutedEventArgs e)
@@ -537,6 +573,15 @@ public partial class MainWindow : Window
     void ActivityCopyHost_Click(object sender, RoutedEventArgs e)
     {
         if (ActivityGrid.SelectedItem is ActivityEntry { HostName: { } host }) CopyText(host);
+    }
+
+    void ActivityBlockHost_Click(object sender, RoutedEventArgs e)
+    {
+        var hosts = ActivityGrid.SelectedItems.OfType<ActivityEntry>().Select(a => a.HostName).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (hosts.Count == 0) return;
+        Tabs.SelectedItem = HostsTab;
+        HostsPanel.AddNames(hosts);
     }
 
     void CopyAddress(ActivityEntry entry)
@@ -647,6 +692,85 @@ public partial class MainWindow : Window
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{Settings.DataDirectory}\"") { UseShellExecute = true });
     }
 
+    const string BackupFilter = "PacketHound rules backup (*.json)|*.json|All files (*.*)|*.*";
+
+    void BackupRules_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Back up PacketHound rules",
+            Filter = BackupFilter,
+            FileName = $"PacketHound rules {DateTime.Now:yyyy-MM-dd}.json",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            RuleBackup backup;
+            using (new WaitCursor())
+            {
+                backup = RuleBackup.FromCurrent(_controller.SignedCopyRules);
+                backup.Save(dialog.FileName);
+            }
+            Log.Info($"Backed up {backup.Rules.Count} rule(s) and {backup.InstallerRules.Count} installer rule(s) to {dialog.FileName}");
+            MessageBox.Show(this, $"Saved {Count(backup.Rules.Count, "rule")}{InstallerCount(backup.InstallerRules.Count)} to\n{dialog.FileName}",
+                "PacketHound", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Could not back up the rules", ex);
+        }
+    }
+
+    void RestoreRules_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Restore PacketHound rules",
+            Filter = BackupFilter,
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        RuleBackup backup;
+        try
+        {
+            backup = RuleBackup.Load(dialog.FileName);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Could not read the backup", ex);
+            return;
+        }
+
+        var rules = backup.Rules.Where(r => r.IsRestorable).ToList();
+        var programs = rules.Select(r => FirewallManager.NormalizePath(r.Application)).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (rules.Count == 0 && backup.InstallerRules.Count == 0)
+        {
+            MessageBox.Show(this, "This backup has no rules in it.", "PacketHound", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        if (MessageBox.Show(this,
+                $"This backup from {backup.Created:g} has {Count(rules.Count, "rule")} for {Count(programs, "program")}{InstallerCount(backup.InstallerRules.Count)}.\n\n"
+                + "The rules you have now for those programs are replaced by the backup's. Other programs' rules stay as they are.\n\nRestore it?",
+                "Restore rules", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+        try
+        {
+            RestoreResult result;
+            using (new WaitCursor()) result = _controller.RestoreRules(backup);
+            var expired = result.Expired > 0 ? $"\n\n{Count(result.Expired, "timed rule")} skipped: {(result.Expired == 1 ? "its" : "their")} time was already up." : "";
+            MessageBox.Show(this, $"Restored {Count(result.Rules, "rule")}{InstallerCount(result.InstallerRules)}.{expired}",
+                "PacketHound", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Could not restore all of the rules", ex);
+        }
+    }
+
+    static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n:N0} {what}s";
+
+    static string InstallerCount(int n) => n == 0 ? "" : $" and {Count(n, "installer/updater rule")}";
+
     void RestoreKeep_Click(object sender, RoutedEventArgs e) => Restore(removeRules: false);
     void RestoreRemove_Click(object sender, RoutedEventArgs e) => Restore(removeRules: true);
 
@@ -656,6 +780,17 @@ public partial class MainWindow : Window
                   + (removeRules ? ", and deletes every rule PacketHound created." : ". Your PacketHound rules stay in Windows Firewall.");
         if (MessageBox.Show(this, msg + "\n\nContinue?", "Restore Windows defaults", MessageBoxButton.OKCancel,
                 MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        try
+        {
+            if (!ConfirmIdentity.Ask(this, removeRules
+                    ? "Sign in to restore Windows defaults and delete all PacketHound rules."
+                    : "Sign in to restore Windows defaults.")) return;
+        }
+        catch (Exception ex)
+        {
+            ShowError("Could not check your Windows sign-in", ex);
+            return;
+        }
         try
         {
             int removed;
