@@ -36,9 +36,9 @@ public sealed class ActivityLog
             Delete();
             return new List<ActivityEntry>();
         }
-        var kept = ReadKept();
-        Rewrite(kept);
         _lastPrune = DateTime.Now;
+        if (ReadKept() is not { } kept) return new List<ActivityEntry>();
+        Rewrite(kept);
         return kept.Count > max ? kept.GetRange(kept.Count - max, max) : kept;
     }
 
@@ -74,7 +74,7 @@ public sealed class ActivityLog
         if (now - _lastPrune > PruneEvery)
         {
             _lastPrune = now;
-            Rewrite(ReadKept());
+            Trim();
         }
     }
 
@@ -88,7 +88,7 @@ public sealed class ActivityLog
             return;
         }
         Flush(all: true);
-        Rewrite(ReadKept());
+        Trim();
         _lastPrune = DateTime.Now;
     }
 
@@ -105,8 +105,17 @@ public sealed class ActivityLog
     static string Serialize(ActivityEntry e) => JsonSerializer.Serialize(
         new Line(e.Time, e.AppName, e.AppPath, e.RemoteAddress, e.RemotePort, e.Protocol, e.Result, e.HostName));
 
-    /// <summary>The file's entries newer than KeepDays, oldest first. Unreadable lines are skipped.</summary>
-    List<ActivityEntry> ReadKept()
+    /// <summary>Drops the file's entries older than KeepDays. Left as it is when it can't be read right now.</summary>
+    void Trim()
+    {
+        if (ReadKept() is { } kept) Rewrite(kept);
+    }
+
+    /// <summary>
+    /// The file's entries newer than KeepDays, oldest first. Unreadable lines are skipped. Null when the file
+    /// couldn't be read, so a list cut short by an error is never written back over it.
+    /// </summary>
+    List<ActivityEntry>? ReadKept()
     {
         var kept = new List<ActivityEntry>();
         try
@@ -135,6 +144,7 @@ public sealed class ActivityLog
         catch (Exception ex)
         {
             Log.Error("Could not read the saved Activity list", ex);
+            return null;
         }
         kept.Sort((a, b) => a.Time.CompareTo(b.Time));
         return kept;

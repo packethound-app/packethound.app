@@ -18,9 +18,10 @@ public sealed record RuleEdit(bool Allow, RuleDestination? Destination, bool Tem
 
 public static class TimeText
 {
-    /// <summary>"18:30" today, "tomorrow 09:00", or the date and time.</summary>
+    /// <summary>"18:30" today, "midnight" for the end of today, "tomorrow 09:00", or the date and time.</summary>
     public static string When(DateTime t) =>
         t.Date == DateTime.Today ? t.ToString("t")
+        : t == DateTime.Today.AddDays(1) ? "midnight"
         : t.Date == DateTime.Today.AddDays(1) ? "tomorrow " + t.ToString("t")
         : t.ToString("g");
 }
@@ -77,6 +78,13 @@ public sealed class PendingRequest : INotifyPropertyChanged
     /// <summary>An earlier version of this program (in another versioned folder) that has rules; found when the request is made.</summary>
     public PreviousVersion? PreviousVersion { get; init; }
 
+    /// <summary>
+    /// "Same as before" is safe to offer: there's an earlier version, and if its signer was recorded, this
+    /// program's signature has been checked and is the same signer's.
+    /// </summary>
+    public bool CanKeepPreviousRules =>
+        PreviousVersion is { } previous && (previous.Signer == null || SignerChecked && Signer == previous.Signer);
+
     /// <summary>For script hosts and interpreters: the prompt shows the command line of the process that connected.</summary>
     public bool ShowsCommandLine => WindowsAppClassifier.ShowsCommandLine(AppPath);
 
@@ -103,6 +111,15 @@ public sealed class PendingRequest : INotifyPropertyChanged
     public string DisplayName => App.DisplayName;
     public ImageSource? Icon => App.Icon;
     public string Publisher => string.IsNullOrEmpty(App.Publisher) ? "Unknown publisher" : App.Publisher;
+
+    /// <summary>
+    /// For the prompt: the verified signer when there is one. <see cref="Publisher"/> alone is only what the
+    /// file says about itself, which any program can set to "Microsoft Corporation".
+    /// </summary>
+    public string PublisherText =>
+        !SignerChecked ? $"{Publisher} · checking signature…"
+        : Signer != null ? $"{Signer} · verified signature"
+        : $"{Publisher} · not signed";
     public DateTime FirstSeen { get; }
 
     public int ProcessId { get; private set; }

@@ -16,7 +16,8 @@ public sealed class TrayIcon : IDisposable
     readonly WinForms.ToolStripMenuItem _deferredItem;
     readonly WinForms.ToolStripMenuItem _quietItem;
     readonly WinForms.ToolStripMenuItem _quietOffItem;
-    Action? _balloonClick; // what clicking the current notification does (error notifications do nothing)
+    Action? _balloonClick; // what clicking the current notification does (null: nothing)
+    string? _announcedError;
     readonly Action _openMain;
     readonly Action _openDeferred;
     readonly Action _exit;
@@ -128,6 +129,15 @@ public sealed class TrayIcon : IDisposable
         var update = _controller.Updates.Available;
         _updateItem.Visible = update != null;
         if (update != null) _updateItem.Text = $"Download PacketHound {update.Version}…";
+
+        // A new error is announced once: the main window, which shows it, is usually closed.
+        var error = _controller.LastError;
+        if (error != null && error != _announcedError)
+        {
+            _balloonClick = _openMain;
+            _icon.ShowBalloonTip(10000, "PacketHound", error.Length > 250 ? error[..250] + "…" : error, WinForms.ToolTipIcon.Error);
+        }
+        _announcedError = error;
     }
 
     /// <summary>Loads an icon from Assets at the tray's size for the current DPI.</summary>

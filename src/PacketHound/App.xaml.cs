@@ -49,6 +49,14 @@ public partial class App : Application
         }
 
         DispatcherUnhandledException += OnUnhandledException;
+        try
+        {
+            Settings.SecureDataDirectory(); // before anything is read from or written to it
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not restrict access to the data folder", ex);
+        }
         Log.Info("PacketHound starting");
 
         _controller = new Controller(Dispatcher);

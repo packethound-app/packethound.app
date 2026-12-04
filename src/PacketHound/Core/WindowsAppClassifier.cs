@@ -41,7 +41,7 @@ public sealed class WindowsAppClassifier
 
     /// <summary>
     /// Windows tools that malware commonly uses to download payloads or phone home.
-    /// When AskForScriptingTools is on, these are treated like third-party apps.
+    /// When AskForScriptingTools is on, these (and the interpreters below) are treated like third-party apps.
     /// </summary>
     public static readonly HashSet<string> ScriptingTools = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -94,7 +94,8 @@ public sealed class WindowsAppClassifier
         if (path.Equals("System", StringComparison.OrdinalIgnoreCase)) return true; // the kernel (SMB, etc.)
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) return false;
 
-        if (AskForScriptingTools && ScriptingTools.Contains(Path.GetFileName(path))) return false;
+        // Interpreters too: PowerShell 7 from the Store (pwsh.exe) and wsl.exe would otherwise pass as Windows.
+        if (AskForScriptingTools && ShowsCommandLine(path)) return false;
 
         if (IsUnder(path, WindowsApps))
             return TreatMicrosoftStoreAppsAsWindows && IsMicrosoftPackage(path);

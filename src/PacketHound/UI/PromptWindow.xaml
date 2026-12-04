@@ -57,7 +57,7 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource Label}" Text="Publisher"/>
-            <TextBlock Style="{StaticResource Value}" Grid.Column="1" Text="{Binding Publisher}"/>
+            <TextBlock Style="{StaticResource Value}" Grid.Column="1" Text="{Binding PublisherText}"/>
             <TextBlock Style="{StaticResource Label}" Grid.Row="1" Text="Program"/>
             <TextBlock Style="{StaticResource Value}" Grid.Row="1" Grid.Column="1" Text="{Binding AppPath}" FontSize="12"/>
             <TextBlock Style="{StaticResource Label}" Grid.Row="2" Text="Process"/>

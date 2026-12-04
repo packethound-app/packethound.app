@@ -267,10 +267,11 @@ public sealed class Controller
             Log.Error("Could not create the update-check rule", ex);
         }
         AuditPolicy.SetFailureAuditing(true);
-        foreach (var p in FirewallManager.Profiles)
-            FirewallManager.SetDefaultOutboundAction(p, FirewallManager.ActionBlock);
+        // Watching before blocking, so the first attempts blocked aren't missed.
         _monitor.Start();
         _tempWatcher.Start();
+        foreach (var p in FirewallManager.Profiles)
+            FirewallManager.SetDefaultOutboundAction(p, FirewallManager.ActionBlock);
     }
 
     /// <summary>
@@ -469,12 +470,15 @@ public sealed class Controller
         }
 
         // A host or domain rule covers this connection's name but not yet this IP: add the IP to it.
-        var nameRules = rules.NameRules(path);
-        if (nameRules.Count > 0)
+        if (rules.NameRules(path).Count > 0)
         {
             var host = await HostNames.LookupAsync(c.RemoteAddress);
             if (!Settings.ProtectionEnabled) return;
-            var match = host == null ? null : nameRules
+            // The lookup can take seconds, and the rules may have changed meanwhile (the prompt answered,
+            // this address added by an earlier attempt): then this attempt is stale.
+            rules = Rules();
+            if (rules.HasDecision(path) || rules.DestinationRuleFor(path, c.RemoteAddress) != null) return;
+            var match = host == null ? null : rules.NameRules(path)
                 .Where(r => r.Destination!.Matches(host))
                 .OrderBy(r => r.Destination!.Scope == RuleScope.Host ? 0 : 1) // most specific first
                 .ThenByDescending(r => r.Destination!.Target.Length)
@@ -551,6 +555,12 @@ public sealed class Controller
             finally
             {
                 _signatureChecks.Remove(path);
+            }
+            // Its rule was made meanwhile (in advance, when the file appeared).
+            if (Rules().HasDecision(path))
+            {
+                fileLock?.Dispose();
+                return;
             }
             if (Settings.ProtectionEnabled && !_pending.ContainsKey(path) && fileLock != null
                 && Settings.SignedCopyRules.FirstOrDefault(r => r.Matches(path, signer)) is { } signedRule)
@@ -742,6 +752,7 @@ public sealed class Controller
         catch (Exception ex)
         {
             Log.Error($"Could not check the signature of {request.AppPath}", ex);
+            request.SetSigner(null); // checked, as far as the prompt is concerned: treated as unsigned
         }
     }
 
@@ -984,6 +995,8 @@ public sealed class Controller
     void Decide(PendingRequest request, PromptDecision decision, ScopeOption? scope, bool untilQuit, DateTime? expires)
     {
         if (decision == PromptDecision.Dismiss) return;
+        // The prompt only offers it once the publisher is known to match; anything else stays undecided.
+        if (decision == PromptDecision.SameAsBefore && !request.CanKeepPreviousRules) decision = PromptDecision.Later;
 
         _queue.Remove(request);
 
@@ -1446,6 +1459,14 @@ public sealed class Controller
     {
         Log.Error(message, ex);
         LastError = message;
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Takes the error off the main window, once the user has read it.</summary>
+    public void ClearError()
+    {
+        if (LastError == null) return;
+        LastError = null;
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 }

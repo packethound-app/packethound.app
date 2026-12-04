@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 
 namespace PacketHound.Core;
@@ -11,6 +13,29 @@ public sealed class Settings
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PacketHound");
 
     static string FilePath => Path.Combine(DataDirectory, "settings.json");
+
+    /// <summary>
+    /// Makes the data folder writable by administrators and SYSTEM only; other users can read it. By default
+    /// every user may create files in a new folder under ProgramData, and a file planted here
+    /// (settings.json.tmp, say) would be written to and kept as PacketHound's own, leaving its settings in
+    /// that user's hands. Done at every start, so a folder made earlier is covered too.
+    /// </summary>
+    public static void SecureDataDirectory()
+    {
+        var security = new DirectorySecurity();
+        security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
+        security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+        void Allow(WellKnownSidType who, FileSystemRights rights) => security.AddAccessRule(new FileSystemAccessRule(
+            new SecurityIdentifier(who, null), rights, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            PropagationFlags.None, AccessControlType.Allow));
+        Allow(WellKnownSidType.LocalSystemSid, FileSystemRights.FullControl);
+        Allow(WellKnownSidType.BuiltinAdministratorsSid, FileSystemRights.FullControl);
+        Allow(WellKnownSidType.BuiltinUsersSid, FileSystemRights.ReadAndExecute);
+
+        var directory = new DirectoryInfo(DataDirectory);
+        if (directory.Exists) directory.SetAccessControl(security);
+        else directory.Create(security);
+    }
 
     /// <summary>True once the user has answered the first-run question.</summary>
     public bool FirstRunCompleted { get; set; }
@@ -84,6 +109,7 @@ public sealed class Settings
     {
         Directory.CreateDirectory(DataDirectory);
         var tmp = FilePath + ".tmp";
+        File.Delete(tmp); // a new file of PacketHound's own, never one something else left there
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tmp, FilePath, overwrite: true);
     }

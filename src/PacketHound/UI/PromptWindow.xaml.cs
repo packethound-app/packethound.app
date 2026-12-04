@@ -94,6 +94,8 @@ public partial class PromptWindow : Window
 
         var differentPublisher = previous.Signer != null && _request.SignerChecked && _request.Signer != previous.Signer;
         SameAsBeforeButton.Visibility = differentPublisher ? Visibility.Collapsed : Visibility.Visible;
+        // Not clickable until the signature check has shown it's the same publisher's.
+        SameAsBeforeButton.IsEnabled = _request.CanKeepPreviousRules;
         PreviousText.Text = "This looks like an update. " + what + (differentPublisher
             ? $" But that one was signed by {previous.Signer}, and this one {(_request.Signer is { } s ? $"by {s}" : "isn't signed")}, so decide again."
             : previous.StillExists ? " That version is still installed, and its rules stay." : " Its rules move to this version.");
@@ -238,7 +240,7 @@ public partial class PromptWindow : Window
     /// <summary>When a timed duration ends, counted from now (a prompt can stay open a while). Null for the others.</summary>
     DateTime? ExpiresFor(object? durationItem) =>
         durationItem == HourItem ? DateTime.Now.AddHours(1)
-        : durationItem == TodayItem ? DateTime.Today.AddDays(1).AddMinutes(-1) // 23:59: the end of today
+        : durationItem == TodayItem ? DateTime.Today.AddDays(1) // midnight (23:59 would already be past in the day's last minute)
         : null;
 
     void Finish(PromptDecision decision)

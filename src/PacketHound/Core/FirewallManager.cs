@@ -351,7 +351,7 @@ public static class FirewallManager
 
     static string BuildRuleName(string displayName, string appPath, RuleDestination? destination = null)
     {
-        var name = displayName.Trim();
+        var name = displayName.Replace('|', '-').Trim(); // Windows Firewall doesn't take "|" in a rule's name
         if (name.Length > 60) name = name[..60].TrimEnd() + "…";
         var key = NormalizePath(appPath).ToLowerInvariant();
         if (destination != null)

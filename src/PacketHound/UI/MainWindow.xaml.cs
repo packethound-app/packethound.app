@@ -62,6 +62,10 @@ public partial class MainWindow : Window
             controller.StateChanged -= OnStateChanged;
             controller.RulesChanged -= OnRulesChanged;
             controller.Updates.Changed -= OnUpdatesChanged;
+            // The view listens to the Activity list for as long as it's attached, which would keep this
+            // window alive (and filtering every new entry) after it closes.
+            ActivityGrid.ItemsSource = null;
+            _activityView.DetachFromSourceCollection();
         };
 
         Reload();
@@ -154,12 +158,18 @@ public partial class MainWindow : Window
                              + ": new apps are blocked without asking, and listed so you can decide later.";
 
         var disabled = _controller.DisabledFirewallProfiles();
-        var error = _controller.LastError;
+        ErrorText.Inlines.Clear();
         if (disabled.Count > 0)
-            error = $"Windows Firewall is turned off for the {string.Join(", ", disabled)} profile(s), so nothing can be filtered there. Turn it on in Windows Security. "
-                    + (error ?? "");
-        ErrorText.Text = error ?? "";
-        ErrorText.Visibility = string.IsNullOrWhiteSpace(error) ? Visibility.Collapsed : Visibility.Visible;
+            ErrorText.Inlines.Add($"Windows Firewall is turned off for the {string.Join(", ", disabled)} profile(s), so nothing can be filtered there. Turn it on in Windows Security. ");
+        if (_controller.LastError is { } error)
+        {
+            // Stays until dismissed: nothing else says the problem is over.
+            ErrorText.Inlines.Add(error + "  ");
+            var dismiss = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("Dismiss"));
+            dismiss.Click += (_, _) => _controller.ClearError();
+            ErrorText.Inlines.Add(dismiss);
+        }
+        ErrorText.Visibility = ErrorText.Inlines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var pending = _controller.PendingCount;
         PendingRun.Text = pending == 1 ? "1 app is waiting for your decision" : $"{pending} apps are waiting for your decision";

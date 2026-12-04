@@ -67,7 +67,10 @@ public static class AutoStart
             </Task>
             """;
 
-        var file = Path.Combine(Path.GetTempPath(), $"packethound-task-{Guid.NewGuid():N}.xml");
+        // In the data folder, which only administrators can write to: in the user's temp folder, another
+        // program could swap the file before schtasks reads it, and have its own command run elevated.
+        Directory.CreateDirectory(Settings.DataDirectory);
+        var file = Path.Combine(Settings.DataDirectory, $"task-{Guid.NewGuid():N}.xml");
         File.WriteAllText(file, xml, Encoding.Unicode);
         try
         {
