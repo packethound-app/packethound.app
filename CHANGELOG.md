@@ -18,6 +18,10 @@
 - **First run**: one welcome window instead of two questions, with protection and start-at-sign-in both ticked.
 - **Back up and restore rules** (Settings).
 - **Restore Windows defaults** asks you to confirm with your Windows sign-in.
+- **Security and reliability fixes**: PacketHound's data folder is limited to administrators; host names from
+  reverse lookups are only shown when they resolve back to the address; **Same as before** is only offered once the
+  new version's signer is verified; PowerShell 7 (`pwsh`) and WSL are asked about like other scripting tools;
+  errors show in a tray notification; *for the rest of today* ends at midnight.
 
 ## 1.4.0
 
