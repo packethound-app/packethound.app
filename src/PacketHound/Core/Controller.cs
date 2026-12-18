@@ -691,7 +691,7 @@ public sealed class Controller
         catch (Exception ex)
         {
             if (!_locks.ContainsValue(fileLock)) fileLock.Dispose();
-            SetError($"Could not create the firewall rule for {app.DisplayName}: {ex.Message}", ex);
+            SetError($"Could not create the firewall rule for {app.DisplayName} ({path}): {ex.Message}", ex);
         }
     }
 
@@ -1096,7 +1096,7 @@ public sealed class Controller
                 }
                 catch (Exception ex)
                 {
-                    SetError($"Could not create the firewall rule for {request.DisplayName}: {ex.Message}", ex);
+                    SetError($"Could not create the firewall rule for {request.DisplayName} ({request.AppPath}): {ex.Message}", ex);
                     System.Windows.MessageBox.Show(
                         $"PacketHound could not create the firewall rule for {request.DisplayName}.\n\n{ex.Message}",
                         "PacketHound", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);

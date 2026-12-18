@@ -57,7 +57,7 @@ public sealed class FirewallRuleInfo
         {
             if (!IsPacketHound) return null;
             var m = FirewallManager.SignerPattern.Match(Description);
-            return m.Success ? m.Groups[1].Value : null;
+            return m.Success ? FirewallManager.FromDescriptionText(m.Groups[1].Value) : null;
         }
     }
 
@@ -102,7 +102,26 @@ public static class FirewallManager
     internal static readonly Regex SignerPattern = new(@"signed by “([^”]+)”", RegexOptions.CultureInvariant);
 
     /// <summary>The note that records who signed the program, read back by <see cref="FirewallRuleInfo.Signer"/>.</summary>
-    public static string? SignerNote(string? signer) => signer == null ? null : $" (signed by “{signer}”)";
+    public static string? SignerNote(string? signer) => signer == null ? null : $" (signed by “{ToDescriptionText(signer)}”)";
+
+    // Windows Firewall refuses a rule whose name or description contains "|" (E_INVALIDARG, "Value does not fall within
+    // the expected range"). In a description it's stored as "¦", which turns back into "|" when a signer is read, so the
+    // signer still compares equal to the program's.
+    const char Pipe = '|', PipeStandIn = '¦';
+    internal static string ToDescriptionText(string text) => text.Replace(Pipe, PipeStandIn);
+    internal static string FromDescriptionText(string text) => text.Replace(PipeStandIn, Pipe);
+
+    /// <summary>The longest program path Windows Firewall takes in a rule; a longer one is refused (E_INVALIDARG).</summary>
+    const int MaxApplicationPath = 259;
+
+    /// <summary>Fails with a clear message, before anything is changed, for a program path the firewall would refuse.</summary>
+    static void CheckApplicationPath(string appPath)
+    {
+        if (appPath.Length > MaxApplicationPath)
+            throw new PathTooLongException(
+                $"Windows Firewall can't make rules for programs whose path is longer than {MaxApplicationPath} characters " +
+                $"(this one is {appPath.Length}). Move the program to a folder with a shorter path, then try again.");
+    }
     const int MaxRemoteAddresses = 1000;
 
     public const int ActionBlock = 0;
@@ -316,6 +335,7 @@ public static class FirewallManager
     public static string SetAppRule(string appPath, string displayName, bool allow, bool windowsComponent, bool temporary = false,
         string? note = null, DateTime? expires = null)
     {
+        CheckApplicationPath(appPath);
         RemovePacketHoundRulesFor(appPath);
         note = windowsComponent ? " (Windows component, allowed automatically)" : note ?? "";
         var name = BuildRuleName(displayName, appPath);
@@ -333,6 +353,7 @@ public static class FirewallManager
         IEnumerable<string>? addresses, bool temporary, DateTime? expires = null, string? note = null)
     {
         if (destination == null && port == null) throw new ArgumentException("A limited rule needs a destination or a port.", nameof(destination));
+        CheckApplicationPath(appPath);
         string? remoteAddresses = null;
         if (destination != null)
         {
@@ -377,7 +398,7 @@ public static class FirewallManager
         if (destination != null) text += " " + destination.DescriptionText;
         if (temporary) text += " " + TemporaryMarker;
         if (expires is { } e) text += string.Create(CultureInfo.InvariantCulture, $" Expires {e:yyyy-MM-dd HH:mm}.");
-        return text;
+        return ToDescriptionText(text);
     }
 
     static void AddRule(string name, string appPath, bool allow, string grouping, string description, string? remoteAddresses,
@@ -413,6 +434,7 @@ public static class FirewallManager
     /// </summary>
     public static void EnsureSelfRule(string exePath)
     {
+        CheckApplicationPath(exePath);
         var name = BuildRuleName(SelfRuleTitle, exePath);
         if (GetPacketHoundRules().Any(r => r.Name == name)) return;
 

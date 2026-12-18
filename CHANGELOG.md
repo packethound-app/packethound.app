@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1
+
+- **Fixed**: allowing or blocking a program could fail with *"Value does not fall within the expected range"* when
+  its signer's name contains `|`, which Windows Firewall doesn't accept in a rule's description.
+- A program whose path is longer than Windows Firewall accepts in a rule (259 characters) gets a clear message
+  saying so, instead of that error. Nothing is changed when this happens.
+- When a rule can't be created, the log records the program's path as well as its name.
+
 ## 1.5.0
 
 - **Hosts tab**: see, add, change, turn off and delete entries in the Windows hosts file. An entry blocks names
