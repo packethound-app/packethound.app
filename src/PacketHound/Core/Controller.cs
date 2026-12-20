@@ -1094,6 +1094,27 @@ public sealed class Controller
                     }
                     RulesChanged?.Invoke(this, EventArgs.Empty);
                 }
+                catch (RulePathException ex)
+                {
+                    // Not an error PacketHound can fix: say why, and what still works.
+                    Log.Error($"Could not create the firewall rule for {request.DisplayName} ({request.AppPath})", ex);
+                    if (!allow)
+                    {
+                        System.Windows.MessageBox.Show(
+                            $"PacketHound can't create a firewall rule for {request.DisplayName}.\n\n{ex.Message}\n\n" +
+                            "It stays blocked while protection is on, but PacketHound will ask again if it tries to connect again.",
+                            "PacketHound", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                    }
+                    else if (System.Windows.MessageBox.Show(
+                                 $"PacketHound can't create a firewall rule for {request.DisplayName}.\n\n{ex.Message}\n\n" +
+                                 "Pause protection for 5 minutes so it can connect? Protection turns itself back on afterwards.",
+                                 "PacketHound", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Information)
+                             == System.Windows.MessageBoxResult.Yes)
+                    {
+                        try { PauseProtection(TimeSpan.FromMinutes(5)); }
+                        catch (Exception pauseEx) { SetError("Could not pause protection: " + pauseEx.Message, pauseEx); }
+                    }
+                }
                 catch (Exception ex)
                 {
                     SetError($"Could not create the firewall rule for {request.DisplayName} ({request.AppPath}): {ex.Message}", ex);

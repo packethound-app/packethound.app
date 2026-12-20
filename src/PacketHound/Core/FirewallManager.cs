@@ -11,6 +11,9 @@ using System.Text.RegularExpressions;
 
 namespace PacketHound.Core;
 
+/// <summary>Windows Firewall can't make a rule for this program's path (too long, or a "~" it can't check).</summary>
+public sealed class RulePathException(string message, Exception? inner = null) : Exception(message, inner);
+
 public sealed class FirewallRuleInfo
 {
     public string Name { get; init; } = "";
@@ -118,9 +121,30 @@ public static class FirewallManager
     static void CheckApplicationPath(string appPath)
     {
         if (appPath.Length > MaxApplicationPath)
-            throw new PathTooLongException(
+            throw new RulePathException(
                 $"Windows Firewall can't make rules for programs whose path is longer than {MaxApplicationPath} characters " +
-                $"(this one is {appPath.Length}). Move the program to a folder with a shorter path, then try again.");
+                $"(this one is {appPath.Length}).");
+    }
+
+    /// <summary>
+    /// Adds a rule. A program path with "~" is only accepted when the firewall service can open it and finds it's
+    /// already the full (not 8.3 short) name; it can't look inside a user's own folders, so a program in the Temp
+    /// folder such as an uninstaller's copy of itself (…\Temp\~nsuA.tmp\Un_A.exe) is refused with E_INVALIDARG.
+    /// </summary>
+    static void AddToFirewall(object rule, string appPath)
+    {
+        dynamic policy = CreatePolicy();
+        try
+        {
+            policy.Rules.Add((dynamic)rule);
+        }
+        catch (ArgumentException ex) when (appPath.Contains('~'))
+        {
+            throw new RulePathException(
+                "Windows Firewall can't make rules for this program: its path has a \"~\" in it, which Windows only accepts " +
+                "in folders it can look inside. Temporary copies that uninstallers and installers run from your Temp " +
+                "folder are like this.", ex);
+        }
     }
     const int MaxRemoteAddresses = 1000;
 
@@ -417,9 +441,7 @@ public static class FirewallManager
         rule.InterfaceTypes = "All";
         rule.Grouping = grouping;
         rule.Enabled = true;
-
-        dynamic policy = CreatePolicy();
-        policy.Rules.Add(rule);
+        AddToFirewall(rule, appPath);
     }
 
     const string SelfRuleTitle = "PacketHound (update checks, HTTPS only)";
@@ -451,9 +473,7 @@ public static class FirewallManager
         rule.InterfaceTypes = "All";
         rule.Grouping = UserGroup;
         rule.Enabled = true;
-
-        dynamic policy = CreatePolicy();
-        policy.Rules.Add(rule);
+        AddToFirewall(rule, exePath);
         Log.Info($"Update-check rule created for {exePath}");
     }
 

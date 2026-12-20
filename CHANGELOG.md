@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.2
+
+- **Programs Windows Firewall can't make a rule for**: some uninstallers and installers run a copy of themselves
+  from a folder with `~` in its name in your Temp folder (such as `~nsuA.tmp\Un_A.exe`), and Windows Firewall
+  refuses rules for those. Allowing one used to fail with *"Value does not fall within the expected range"*; now
+  PacketHound explains why and offers to pause protection for 5 minutes so it can connect. Blocking one explains
+  that it stays blocked anyway. A path too long for a rule is handled the same way.
+
 ## 1.5.1
 
 - **Fixed**: allowing or blocking a program could fail with *"Value does not fall within the expected range"* when
