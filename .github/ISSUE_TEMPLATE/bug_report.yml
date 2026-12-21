@@ -1,0 +1,77 @@
+name: Bug report
+description: Something in PacketHound isn't working as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. The log usually shows what went wrong, so please include it below.
+
+        **Issues are public.** The log and screenshots can show program paths (which often contain your Windows user name), host names and IP addresses. Remove anything you don't want others to see.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the exact text of any error message, and what you expected instead. You can drag screenshots in here.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What were you doing when it happened? If it involves a particular program, say which one. If you can't make it happen again, say so.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        In PacketHound, go to **Settings > Open log folder** and open `packethound.log`. If PacketHound won't open, the file is at `C:\ProgramData\PacketHound\packethound.log`.
+
+        Paste the lines from around the time of the problem, including any that say `ERROR` and the lines under them. If you'd rather attach the file, write "attached" here and add it below. If there's no log, say so.
+      render: text
+    validations:
+      required: true
+
+  - type: upload
+    id: log-file
+    attributes:
+      label: Log file (optional)
+      description: Attach `packethound.log` here instead of pasting it. Check it for anything private first.
+    validations:
+      required: false
+      accept: ".log,.txt,.zip"
+
+  - type: input
+    id: version
+    attributes:
+      label: PacketHound version
+      description: Shown in the title bar of the main window.
+      placeholder: "1.5.2"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: Press Win+R, type `winver` and press Enter. Mention it if your PC is ARM64.
+      placeholder: "Windows 11 Pro 25H2, build 26200"
+    validations:
+      required: true
+
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: For example, other firewall, antivirus or VPN software you use, or whether a company or school manages the PC.
+    validations:
+      required: false

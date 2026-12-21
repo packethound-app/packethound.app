@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest something new, or a change to how PacketHound works
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like PacketHound to do?
+    validations:
+      required: true
+
+  - type: textarea
+    id: why
+    attributes:
+      label: What would it help you with?
+      description: Describe the situation where you'd use it, and how you manage without it now.
+    validations:
+      required: true
+
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else?
+      description: Screenshots, or examples from other programs. Issues are public, so leave out anything private.
+    validations:
+      required: false
