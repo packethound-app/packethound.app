@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.3
+
+- **Fixed**: **Remove missing** could stop part-way with *"The system cannot find the file specified"*. A rule
+  that's already gone now counts as deleted, and one that can't be deleted no longer stops the rest: they're
+  deleted, and the message lists the ones that weren't and why. The likely cause is a clean-up tool deleting a
+  rule's registry entry directly: Windows keeps listing the rule until the PC restarts, so the message suggests
+  a restart. ([#13](https://github.com/packethound-app/packethound.app/issues/13))
+
 ## 1.5.2
 
 - **Programs Windows Firewall can't make a rule for**: some uninstallers and installers run a copy of themselves

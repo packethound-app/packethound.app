@@ -327,7 +327,12 @@ public partial class MainWindow : Window
                 "Remove missing programs", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
         try
         {
-            _controller.RemoveMissingProgramRules(rows.Select(r => r.Rule).OfType<FirewallRuleInfo>());
+            var failed = _controller.RemoveMissingProgramRules(rows.Select(r => r.Rule).OfType<FirewallRuleInfo>());
+            if (failed.Count == 0) return;
+            var problems = string.Join("\n", failed.Take(listed).Select(f => $"•  {f.Rule.DisplayName}: {f.Error.Message}"));
+            if (failed.Count > listed) problems += $"\n…and {failed.Count - listed} more";
+            MessageBox.Show(this, $"Could not delete {(rows.Count == 1 ? "the rule" : $"{failed.Count} of the {rows.Count} rules")}.\n\n{problems}",
+                "PacketHound", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch (Exception ex)
         {

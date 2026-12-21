@@ -1451,15 +1451,28 @@ public sealed class Controller
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Deletes rules whose program is no longer on this PC, noting each in Activity. Returns how many were removed.</summary>
-    public int RemoveMissingProgramRules(IEnumerable<FirewallRuleInfo> rules)
+    /// <summary>
+    /// Deletes rules whose program is no longer on this PC, noting each in Activity. One that can't be deleted
+    /// doesn't stop the others. Returns the ones that couldn't be, and why.
+    /// </summary>
+    public List<(FirewallRuleInfo Rule, Exception Error)> RemoveMissingProgramRules(IEnumerable<FirewallRuleInfo> rules)
     {
         var removed = 0;
+        var failed = new List<(FirewallRuleInfo Rule, Exception Error)>();
         try
         {
             foreach (var rule in rules)
             {
-                FirewallManager.RemoveRule(rule.Name);
+                try
+                {
+                    FirewallManager.RemoveRule(rule.Name);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Could not remove rule '{rule.Name}'", ex);
+                    failed.Add((rule, ex));
+                    continue;
+                }
                 removed++;
                 var label = rule.Destination == null ? "" : $" ({rule.Destination.Label})";
                 AddNote(rule.DisplayName, rule.ApplicationName, $"Program no longer exists · rule{label} removed");
@@ -1470,7 +1483,7 @@ public sealed class Controller
             Log.Info($"Removed {removed} rule(s) for programs that no longer exist");
             NotifyRulesChanged();
         }
-        return removed;
+        return failed;
     }
 
     /// <summary>

@@ -523,11 +523,40 @@ public static class FirewallManager
         return rules;
     }
 
+    /// <summary>Removes a rule. One that's already gone (deleted in wf.msc, say) counts as removed.</summary>
     public static void RemoveRule(string ruleName)
     {
         dynamic policy = CreatePolicy();
-        policy.Rules.Remove(ruleName);
+        try
+        {
+            policy.Rules.Remove(ruleName);
+        }
+        // .NET turns the firewall's "not found" (0x80070002) into this, not a COMException.
+        catch (FileNotFoundException ex)
+        {
+            // Still listed: most likely its registry entry was deleted directly (by an uninstaller's leftovers
+            // clean-up, say) and only the firewall service's copy in memory is left, which goes with a restart.
+            if (RuleExists(ruleName))
+                throw new InvalidOperationException(
+                    "Windows still lists this rule but can't find it to delete it. Restarting the PC usually clears it.", ex);
+            Log.Info($"Rule '{ruleName}' was already gone");
+            return;
+        }
         Log.Info($"Rule '{ruleName}' removed");
+    }
+
+    static bool RuleExists(string ruleName)
+    {
+        dynamic policy = CreatePolicy();
+        try
+        {
+            _ = policy.Rules.Item(ruleName);
+            return true;
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
     }
 
     public static void RemovePacketHoundRulesFor(string appPath)
