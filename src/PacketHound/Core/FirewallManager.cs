@@ -50,6 +50,9 @@ public sealed class FirewallRuleInfo
     /// <summary>Removed automatically when the app quits.</summary>
     public bool IsTemporary => IsPacketHound && Description.Contains(FirewallManager.TemporaryMarker, StringComparison.Ordinal);
 
+    /// <summary>A signed update of the app, in another versioned folder, gets this rule without a prompt.</summary>
+    public bool KeepForUpdates => IsPacketHound && Description.EndsWith(FirewallManager.KeepForUpdatesMarker, StringComparison.Ordinal);
+
     /// <summary>When a timed rule ("for 1 hour") is removed; null for rules without an end time.</summary>
     public DateTime? Expires => IsPacketHound ? FirewallManager.ExpiresFrom(Description) : null;
 
@@ -101,6 +104,8 @@ public static class FirewallManager
     public const string WindowsGroup = "PacketHound (Windows components)";
     public const string RulePrefix = "PacketHound: ";
     public const string TemporaryMarker = "Removed when the app quits.";
+    /// <summary>Always the end of the description, so a signer's name in the middle of it can't pass for it.</summary>
+    public const string KeepForUpdatesMarker = "Kept for signed updates.";
     internal static readonly Regex ExpiresPattern = new(@"\s*Expires (\d{4}-\d{2}-\d{2} \d{2}:\d{2})\.", RegexOptions.CultureInvariant);
     internal static readonly Regex SignerPattern = new(@"signed by “([^”]+)”", RegexOptions.CultureInvariant);
 
@@ -498,6 +503,17 @@ public static class FirewallManager
         Log.Info($"Rule '{ruleName}' made permanent");
     }
 
+    /// <summary>Turns <see cref="FirewallRuleInfo.KeepForUpdates"/> on or off for a rule.</summary>
+    public static void SetKeepForUpdates(FirewallRuleInfo rule, bool keep)
+    {
+        if (rule.KeepForUpdates == keep) return;
+        dynamic policy = CreatePolicy();
+        policy.Rules.Item(rule.Name).Description = keep
+            ? $"{rule.Description.TrimEnd()} {KeepForUpdatesMarker}"
+            : rule.Description[..^KeepForUpdatesMarker.Length].TrimEnd();
+        Log.Info($"Rule '{rule.Name}': {(keep ? "kept" : "no longer kept")} for signed updates");
+    }
+
     static readonly Regex SignerNotePattern = new(@"\s?\(signed by “[^”]+”\)", RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -648,6 +664,9 @@ public sealed class RuleSnapshot
 
     IEnumerable<FirewallRuleInfo> For(string path) =>
         _byApp.TryGetValue(FirewallManager.NormalizePath(path), out var l) ? l : Enumerable.Empty<FirewallRuleInfo>();
+
+    /// <summary>The app has rules of its own in PacketHound's groups, whatever they cover (disabled ones too).</summary>
+    public bool HasPacketHoundRules(string path) => For(path).Any(r => r.IsPacketHound);
 
     /// <summary>
     /// A rule that decides every connection the app makes: an enabled whole-app PacketHound rule, or a

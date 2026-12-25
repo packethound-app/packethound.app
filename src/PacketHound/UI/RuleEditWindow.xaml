@@ -32,6 +32,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource Label}" Text="Action" VerticalAlignment="Center"/>
             <ComboBox x:Name="ActionBox" Grid.Column="1" Margin="0,3" Padding="8,5" SelectionChanged="Option_Changed">
@@ -63,6 +64,8 @@
             <TextBlock x:Name="PortError" Grid.Row="5" Grid.Column="1" Margin="0,2,0,0" Foreground="{DynamicResource Danger}"
                        FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
             <CheckBox x:Name="KeepBox" Grid.Row="6" Grid.Column="1" Margin="0,8,0,0" Visibility="Collapsed" Click="Option_Changed"/>
+            <CheckBox x:Name="UpdatesBox" Grid.Row="7" Grid.Column="1" Margin="0,8,0,0" Visibility="Collapsed" Click="Option_Changed"
+                      Content="Keep this app's rules for its signed updates"/>
         </Grid>
 
         <!-- Addresses a host or domain rule has collected -->

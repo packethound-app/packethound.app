@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.4
+
+- **Keep rules for signed updates**: when an app updates into a new version folder, the prompt's **Same as before**
+  now has **Do this automatically for future updates**. Later versions get the same rules without a prompt, if only
+  the version folder in their path differs and they're validly signed by the same signer. Off unless you tick it;
+  each time is noted in Activity, and **Edit…** on the Rules tab turns it on or off.
+  ([#14](https://github.com/packethound-app/packethound.app/issues/14))
+- **Same as before** also recognises updaters that unpack to a randomly named `scoped_dir…` folder, such as Dropbox's
+  recovery updater, so their old rules are replaced instead of piling up.
+
 ## 1.5.3
 
 - **Fixed**: **Remove missing** could stop part-way with *"The system cannot find the file specified"*. A rule

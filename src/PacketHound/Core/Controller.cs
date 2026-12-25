@@ -595,6 +595,43 @@ public sealed class Controller
             if (!Settings.ProtectionEnabled || _pending.ContainsKey(path)) return; // paused, or asked about meanwhile
         }
 
+        // An update of an app whose rules you chose to keep for its signed updates.
+        if (MightKeepAutomatically(path))
+        {
+            if (!_signatureChecks.Add(path))
+            {
+                AddActivity(c, app, "Blocked · checking its signature");
+                return;
+            }
+            FileStream? fileLock = null;
+            var kept = false;
+            try
+            {
+                // Locked until its rules are made, so they're made for the file that was checked.
+                string? signer;
+                (fileLock, signer) = await Task.Run(() =>
+                {
+                    var locked = TryLock(path);
+                    return (locked, locked == null ? null : Signature.GetVerifiedSigner(path));
+                });
+                if (!Settings.ProtectionEnabled || _pending.ContainsKey(path)) return; // paused, or asked about meanwhile
+                InvalidateRules(); // they may have changed during the check
+                if (MightKeepAutomatically(path) && FindPreviousVersion(path) is { } previous && previous.CanKeepAutomatically(signer))
+                    kept = KeepAutomatically(app, c, previous, signer!);
+            }
+            finally
+            {
+                fileLock?.Dispose();
+                _signatureChecks.Remove(path);
+            }
+            if (kept || Rules().HasPacketHoundRules(path))
+            {
+                // Rules for some connections only may not cover this one: then it's asked about as usual.
+                if (!Rules().HasDecision(path)) await HandleBlocked(c);
+                return;
+            }
+        }
+
         var request = new PendingRequest(app, c) { PreviousVersion = FindPreviousVersion(path) };
         _pending[path] = request;
         LookUpHostName(request);
@@ -624,6 +661,14 @@ public sealed class Controller
             return null;
         }
     }
+
+    /// <summary>
+    /// Before the (slower) signature check: a program without rules of its own, whose earlier version has rules
+    /// that are kept for updates.
+    /// </summary>
+    bool MightKeepAutomatically(string path) =>
+        !TempFolders.Contains(path) && !Rules().HasPacketHoundRules(path)
+        && FindPreviousVersion(path) is { KeepAutomatically: true };
 
     async void LookUpCommandLine(PendingRequest request)
     {
@@ -1016,7 +1061,8 @@ public sealed class Controller
                 Settings.LastPromptDuration = prompt.Duration;
                 SaveSettings();
             }
-            Decide(request, prompt.Decision, prompt.Scope, prompt.Port, prompt.UntilQuit, prompt.Expires);
+            Decide(request, prompt.Decision, prompt.Scope, prompt.Port, prompt.UntilQuit, prompt.Expires,
+                prompt.KeepForUpdates);
             ShowNextPrompt();
         };
         _prompt = prompt;
@@ -1027,7 +1073,9 @@ public sealed class Controller
     /// <param name="port">The port picked; null for any port.</param>
     /// <param name="untilQuit">The rule is removed when the app quits.</param>
     /// <param name="expires">The rule is removed at this time ("for 1 hour").</param>
-    void Decide(PendingRequest request, PromptDecision decision, ScopeOption? scope, RulePort? port, bool untilQuit, DateTime? expires)
+    /// <param name="keepForUpdates">With "Same as before": do the same for later signed updates without asking.</param>
+    void Decide(PendingRequest request, PromptDecision decision, ScopeOption? scope, RulePort? port, bool untilQuit, DateTime? expires,
+        bool keepForUpdates)
     {
         if (decision == PromptDecision.Dismiss) return;
         // The prompt only offers it once the publisher is known to match; anything else stays undecided.
@@ -1049,7 +1097,7 @@ public sealed class Controller
         switch (decision)
         {
             case PromptDecision.SameAsBefore when request.PreviousVersion is { } previous:
-                ApplyPreviousVersion(request, previous);
+                ApplyPreviousVersion(request, previous, keepForUpdates);
                 break;
 
             case PromptDecision.Allow:
@@ -1131,25 +1179,11 @@ public sealed class Controller
     /// "Same as before": gives the app the rules its earlier version had. If the earlier version is gone from
     /// this PC, its rules are removed (they've moved); if it's still installed, they stay.
     /// </summary>
-    void ApplyPreviousVersion(PendingRequest request, PreviousVersion previous)
+    void ApplyPreviousVersion(PendingRequest request, PreviousVersion previous, bool keepForUpdates)
     {
         try
         {
-            var note = FirewallManager.SignerNote(request.Signer);
-            // A whole-app rule replaces the app's other rules, so it goes first.
-            foreach (var rule in previous.Rules.OrderBy(r => r.IsLimited ? 1 : 0))
-            {
-                if (rule.IsLimited)
-                    FirewallManager.SetLimitedRule(request.AppPath, request.DisplayName, rule.Allow, rule.Destination, rule.Port,
-                        rule.Addresses, temporary: false, note: note);
-                else
-                    FirewallManager.SetAppRule(request.AppPath, request.DisplayName, rule.Allow, windowsComponent: false, note: note);
-            }
-            if (!previous.StillExists)
-                foreach (var rule in previous.Rules) FirewallManager.RemoveRule(rule.Name);
-            _justDecided[request.AppPath] = DateTime.UtcNow;
-            InvalidateRules();
-            Log.Info($"Rules of {previous.Path} {(previous.StillExists ? "copied" : "moved")} to {request.AppPath}");
+            CopyRules(request.App, request.Signer, previous, keepForUpdates && request.Signer != null);
             AddActivity(new BlockedConnection
             {
                 RemoteAddress = request.RemoteAddress, RemotePort = request.RemotePort, ProcessId = request.ProcessId,
@@ -1164,6 +1198,68 @@ public sealed class Controller
                 $"PacketHound could not copy the earlier version's rules to {request.DisplayName}.\n\n{ex.Message}",
                 "PacketHound", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Error);
         }
+    }
+
+    /// <summary>"Same as before" without a prompt, for a signed update. Returns false if it failed (then it's asked about).</summary>
+    bool KeepAutomatically(AppDetails app, BlockedConnection c, PreviousVersion previous, string signer)
+    {
+        try
+        {
+            CopyRules(app, signer, previous, keepForUpdates: true);
+            AddActivity(c, app, $"Update · rules of the earlier version ({previous.FolderName}) kept automatically, it may need to retry");
+            RulesChanged?.Invoke(this, EventArgs.Empty);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            // Some may have been made. Without all of them, the app could be allowed more than before.
+            try { FirewallManager.RemovePacketHoundRulesFor(app.Path); }
+            catch (Exception removeEx) { Log.Error($"Could not remove the rules made for {app.Path}", removeEx); }
+            NotifyRulesChanged();
+            SetError($"Could not copy the earlier version's rules to {app.DisplayName}: {ex.Message}", ex);
+            return false;
+        }
+    }
+
+    /// <summary>Makes the earlier version's rules for this one, and removes the old ones if that version is gone.</summary>
+    void CopyRules(AppDetails app, string? signer, PreviousVersion previous, bool keepForUpdates)
+    {
+        var note = FirewallManager.SignerNote(signer);
+        // A whole-app rule replaces the app's other rules, so it goes first.
+        foreach (var rule in previous.Rules.OrderBy(r => r.IsLimited ? 1 : 0))
+        {
+            if (rule.IsLimited)
+                FirewallManager.SetLimitedRule(app.Path, app.DisplayName, rule.Allow, rule.Destination, rule.Port,
+                    rule.Addresses, temporary: false, note: note);
+            else
+                FirewallManager.SetAppRule(app.Path, app.DisplayName, rule.Allow, windowsComponent: false, note: note);
+        }
+        SetKeepForUpdates(app.Path, keepForUpdates);
+        if (!previous.StillExists)
+        {
+            foreach (var rule in previous.Rules)
+            {
+                // The new rules are in place, and one left for a program that's gone does nothing ("Remove missing" lists it).
+                try { FirewallManager.RemoveRule(rule.Name); }
+                catch (Exception ex) { Log.Error($"Could not remove rule '{rule.Name}'", ex); }
+            }
+        }
+        _justDecided[app.Path] = DateTime.UtcNow;
+        InvalidateRules();
+        Log.Info($"Rules of {previous.Path} {(previous.StillExists ? "copied" : "moved")} to {app.Path}");
+    }
+
+    /// <summary>
+    /// Whether the app's rules go to its signed updates without a prompt. Only one version's rules ever do: left on
+    /// for an earlier version, they'd bring back the rules of a newer one after you delete those.
+    /// </summary>
+    static void SetKeepForUpdates(string path, bool keep)
+    {
+        var rules = FirewallManager.GetPacketHoundRules();
+        foreach (var rule in ProgramVersions.OtherVersionRules(rules, path)) FirewallManager.SetKeepForUpdates(rule, false);
+        foreach (var rule in rules.Where(r => FirewallManager.PathEquals(r.ApplicationName, path)
+                                              && !r.IsWindowsAuto && !r.IsTemporary && r.Expires == null))
+            FirewallManager.SetKeepForUpdates(rule, keep);
     }
 
     public void ShowPrompt() => _prompt?.Activate();
@@ -1419,6 +1515,7 @@ public sealed class Controller
                 foreach (var r in replaced.Where(r => r.Name != name)) FirewallManager.RemoveRule(r.Name);
                 if (original.Name != name) FirewallManager.RemoveRule(original.Name);
             }
+            if (edit.KeepForUpdates is { } keep) SetKeepForUpdates(path, keep);
         }
         finally
         {

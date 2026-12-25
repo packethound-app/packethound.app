@@ -55,7 +55,14 @@ PacketHound doesn't use a kernel driver. It builds on Windows Firewall:
      (`app-1.2.3\` → `app-1.2.4\`). When a program's path matches one with rules except for a version-numbered
      folder, the prompt says *"This looks like an update"* and offers **Same as before**, which copies the old
      version's rules to the new path (and removes the old ones if that version is gone). If the new version is
-     signed by someone other than the old one, the button isn't offered and you decide again.
+     signed by someone other than the old one, the button isn't offered and you decide again. The randomly named
+     `scoped_dir…` folders some updaters unpack to (Dropbox's, for one) count as version folders too.
+
+     For a signed program you can also tick **Do this automatically for future updates**. The next version then gets
+     the same rules, with the same destination and port limits, without a prompt, but only if its file name and the
+     rest of its path are the same and it has a valid signature from the same signer; otherwise PacketHound asks as
+     usual. Its first connection is still blocked while that's checked, so it may need to retry. Each time is noted in
+     Activity. The rules show *Kept for updates* on the Rules tab, where **Edit…** turns this on or off.
 
      **Installers and updaters in temporary folders.** Many unpack themselves into a new random folder under
      `%TEMP%` on every run, so a rule for one copy's path never matches the next. For a program running from a
@@ -231,7 +238,8 @@ Prompts appear on top **without taking keyboard focus**, so typing never answers
   fills a little faster. It rotates automatically.
 - **Path-based rules.** A new app version installed into a new folder (some updaters do this)
   is treated as a new program and prompts again; the old rule then shows *Program not found*.
-  If only a version-numbered folder changed, **Same as before** in the prompt copies the rules over (see above);
+  If only a version-numbered (or `scoped_dir…`) folder changed, **Same as before** in the prompt copies the rules
+  over, automatically for later signed updates if you choose that (see above);
   other renamed folders aren't recognised. Signed installers and updaters in temp folders are the exception (see above). Unsigned ones, or ones
   that use a random file name, are asked about every run.
 

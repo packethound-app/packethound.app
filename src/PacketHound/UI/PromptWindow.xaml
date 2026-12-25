@@ -98,6 +98,9 @@
             <Border x:Name="PreviousNote" Margin="0,12,0,0" Padding="12,10" CornerRadius="6"
                     Background="{DynamicResource InfoBackground}" BorderBrush="{DynamicResource InfoBorder}" BorderThickness="1" Visibility="Collapsed">
                 <DockPanel>
+                    <!-- Only for a verified signer: later updates are recognised by it -->
+                    <CheckBox x:Name="KeepForUpdatesBox" DockPanel.Dock="Bottom" Margin="0,10,0,0" Visibility="Collapsed"
+                              Content="Do this automatically for future updates"/>
                     <Button x:Name="SameAsBeforeButton" DockPanel.Dock="Right" Content="Same as before" Style="{StaticResource PrimaryButton}"
                             Margin="12,0,0,0" VerticalAlignment="Center" Click="SameAsBefore_Click"/>
                     <TextBlock x:Name="PreviousText" Foreground="{DynamicResource Ink}" TextWrapping="Wrap" VerticalAlignment="Center"/>

@@ -70,6 +70,9 @@ public partial class PromptWindow : Window
     /// <summary>A timed rule: when it's removed. Null for other durations.</summary>
     public DateTime? Expires { get; private set; }
 
+    /// <summary>With "Same as before": later signed updates get the same rules without a prompt.</summary>
+    public bool KeepForUpdates { get; private set; }
+
     /// <summary>The duration selected when Allow or Block was clicked.</summary>
     public PromptDuration Duration { get; private set; }
 
@@ -113,6 +116,13 @@ public partial class PromptWindow : Window
         SameAsBeforeButton.Visibility = differentPublisher ? Visibility.Collapsed : Visibility.Visible;
         // Not clickable until the signature check has shown it's the same publisher's.
         SameAsBeforeButton.IsEnabled = _request.CanKeepPreviousRules;
+        if (_request.Signer is { } signer && !differentPublisher && KeepForUpdatesBox.Visibility != Visibility.Visible)
+        {
+            KeepForUpdatesBox.Visibility = Visibility.Visible;
+            KeepForUpdatesBox.IsChecked = previous.KeepAutomatically;
+            KeepForUpdatesBox.ToolTip = $"With “Same as before”: the next version gets the same rules without asking, if it's signed by {signer} "
+                                        + "and only the version folder in its path differs. You can turn this off on the Rules tab (Edit…).";
+        }
         PreviousText.Text = "This looks like an update. " + what + (differentPublisher
             ? $" But that one was signed by {previous.Signer}, and this one {(_request.Signer is { } s ? $"by {s}" : "isn't signed")}, so decide again."
             : previous.StillExists ? " That version is still installed, and its rules stay." : " Its rules move to this version.");
@@ -291,6 +301,7 @@ public partial class PromptWindow : Window
         Expires = ExpiresFor(DurationBox.SelectedItem);
         Duration = DurationBox.SelectedItem is ComboBoxItem { Tag: string tag } && Enum.TryParse<PromptDuration>(tag, out var d)
             ? d : PromptDuration.Forever;
+        KeepForUpdates = KeepForUpdatesBox.Visibility == Visibility.Visible && KeepForUpdatesBox.IsChecked == true;
         _finished = true;
         Close();
     }

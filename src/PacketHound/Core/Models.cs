@@ -12,9 +12,11 @@ public enum PromptDecision { Later, Allow, Block, Dismiss, SameAsBefore }
 
 /// <summary>
 /// A rule as changed in the Edit dialog. Destination is null for any address, Port null for any port (both null:
-/// "Any connection"). Temporary: until the app quits; Expires: a timed rule's end.
+/// "Any connection"). Temporary: until the app quits; Expires: a timed rule's end. KeepForUpdates applies to all of
+/// the app's rules (null: it wasn't offered for this rule).
 /// </summary>
-public sealed record RuleEdit(bool Allow, RuleDestination? Destination, RulePort? Port, bool Temporary, DateTime? Expires);
+public sealed record RuleEdit(bool Allow, RuleDestination? Destination, RulePort? Port, bool Temporary, DateTime? Expires,
+    bool? KeepForUpdates = null);
 
 public static class TimeText
 {
@@ -315,7 +317,8 @@ public sealed class RuleRow
         : SignatureChange != null ? SignatureChange.StateText
         : !Rule.Enabled ? "Disabled"
         : Rule.IsTemporary ? "Until app quits"
-        : Rule.Expires is { } expires ? $"Until {TimeText.When(expires)}" : "";
+        : Rule.Expires is { } expires ? $"Until {TimeText.When(expires)}"
+        : Rule.KeepForUpdates ? "Kept for updates" : "";
 
     public string? StateTip => Program switch
     {
@@ -324,6 +327,7 @@ public sealed class RuleRow
         _ when SignatureChange is { } change => change.Explanation
             + " If you didn't expect this program to change, block it. If it's an update you trust, select the rule and click “Accept new signature”.",
         _ when SignedCopy != null => "This installer or updater runs from a new temporary folder each time. Your answer applies to every copy in a temporary folder with the same file name and a valid signature from the same publisher.",
+        _ when State == "Kept for updates" => $"When this app updates into a new version folder, the new version gets the same rules without asking, if it's signed by {Rule!.Signer ?? "the same publisher"}. Click “Edit…” to turn this off.",
         _ => null,
     };
 }

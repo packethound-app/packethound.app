@@ -10,7 +10,7 @@ namespace PacketHound.UI;
 
 /// <summary>
 /// Changes a rule from the Rules tab: Allow or Block, what it applies to (any connection, an IP, a host or a domain),
-/// and whether an "until the app quits" rule should stay. Saving goes through <see cref="Controller.EditRuleAsync"/>.
+/// whether an "until the app quits" rule should stay, and whether the app's signed updates get its rules. Saving goes through <see cref="Controller.EditRuleAsync"/>.
 /// </summary>
 public partial class RuleEditWindow : Window
 {
@@ -66,6 +66,15 @@ public partial class RuleEditWindow : Window
         {
             KeepBox.Content = $"Keep this rule after {TimeText.When(expires)}";
             KeepBox.Visibility = Visibility.Visible;
+        }
+
+        // Updates are recognised by the versioned folder in the path and by the signer recorded with the rule.
+        if (!rule.IsWindowsAuto && !rule.IsTemporary && rule.Expires == null && rule.Signer is { } signer
+            && ProgramVersions.Key(rule.ApplicationName) != null)
+        {
+            UpdatesBox.IsChecked = rule.KeepForUpdates;
+            UpdatesBox.ToolTip = $"When this app updates into a new version folder, the new version gets the same rules without asking, if it's signed by {signer}.";
+            UpdatesBox.Visibility = Visibility.Visible;
         }
 
         if (d?.Scope is RuleScope.Host or RuleScope.Domain)
@@ -173,11 +182,13 @@ public partial class RuleEditWindow : Window
         }
         if (!valid) return null;
         var keep = KeepBox.IsChecked == true;
-        return new RuleEdit(ActionBox.SelectedIndex == 0, destination, port, _rule.IsTemporary && !keep, keep ? null : _rule.Expires);
+        return new RuleEdit(ActionBox.SelectedIndex == 0, destination, port, _rule.IsTemporary && !keep, keep ? null : _rule.Expires,
+            UpdatesBox.Visibility == Visibility.Visible ? UpdatesBox.IsChecked == true : null);
     }
 
     bool IsChange(RuleEdit edit) =>
         edit.Allow != _rule.Allow || edit.Temporary != _rule.IsTemporary || edit.Expires != _rule.Expires
+        || edit.KeepForUpdates is { } updates && updates != _rule.KeepForUpdates
         || !RuleDestination.Same(edit.Destination, _rule.Destination) || !Equals(edit.Port, _rule.Port);
 
     void Refresh()
