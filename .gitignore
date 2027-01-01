@@ -2,6 +2,7 @@ bin/
 obj/
 publish/
 .vs/
+*.slnx
 *.user
 website/downloads/*.exe
 website/data/*.json
