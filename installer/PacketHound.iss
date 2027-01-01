@@ -1,6 +1,6 @@
 ; PacketHound installer (Inno Setup 7). Build it with:  .\build.ps1 -Installer
 ; Compiled once per architecture (build.ps1 passes /DArch=x64 or /DArch=arm64). Packages the self-contained
-; publish\installer\<arch>\PacketHound.exe into
+; publish\installer\<arch>\PacketHound.exe and the native DLLs beside it into
 ;   x64:   publish\PacketHound-Setup-<version>.exe
 ;   arm64: publish\PacketHound-Setup-<version>-arm64.exe
 ; Both share the AppId, folder and exe name, so either one upgrades an install made by the other.
@@ -71,6 +71,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 ; Add "sign" to Flags once SignTool is set, so the app itself is signed too.
 Source: "{#ExeSource}"; DestDir: "{app}"; Flags: ignoreversion
+; WPF's native DLLs (see build.ps1). Compiling fails if there are none.
+Source: "..\publish\installer\{#Arch}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\PacketHound"; Filename: "{app}\PacketHound.exe"

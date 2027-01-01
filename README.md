@@ -135,7 +135,7 @@ You need the .NET 10 SDK.
 
 ```powershell
 .\build.ps1                  # publish\PacketHound.exe (~750 KB); needs the .NET 10 Desktop Runtime
-.\build.ps1 -SelfContained   # larger exe that needs no .NET install
+.\build.ps1 -SelfContained   # larger exe (plus a few DLLs to keep beside it) that needs no .NET install
 .\build.ps1 -Arch arm64      # the same for Windows on ARM, in publish\arm64
 .\build.ps1 -Installer       # publish\PacketHound-Setup-<version>.exe and ...-<version>-arm64.exe; needs Inno Setup 7 (or 6)
 ```

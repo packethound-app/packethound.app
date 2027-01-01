@@ -1,6 +1,6 @@
 # Builds PacketHound.exe into .\publish
 #   .\build.ps1                 small exe; needs the .NET 10 Desktop Runtime on the PC
-#   .\build.ps1 -SelfContained  larger exe that runs anywhere (Windows 10/11)
+#   .\build.ps1 -SelfContained  larger exe that runs anywhere (Windows 10/11); keep the DLLs built with it beside it
 #   .\build.ps1 -Arch arm64     the same for Windows on ARM (default: x64); combine with -SelfContained
 #   .\build.ps1 -Installer      self-contained x64 and ARM64 exes plus an installer for each (needs Inno Setup):
 #                               publish\PacketHound-Setup-<version>.exe and publish\PacketHound-Setup-<version>-arm64.exe
@@ -16,7 +16,9 @@ function Publish([string]$arch, [string]$outDir) {
     $publishArgs = @("publish", "$PSScriptRoot\src\PacketHound\PacketHound.csproj", "-c", "Release", "-r", "win-$arch",
                      "-p:PublishSingleFile=true", "-o", $outDir)
     if ($SelfContained) {
-        $publishArgs += @("--self-contained", "true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:EnableCompressionInSingleFile=true")
+        # WPF's native DLLs stay beside the exe. Bundled in it, they'd be unpacked to %TEMP%\.net, where a clean-up
+        # can delete them while PacketHound runs, and where non-admins could replace DLLs it loads elevated.
+        $publishArgs += @("--self-contained", "true", "-p:IncludeNativeLibrariesForSelfExtract=false", "-p:EnableCompressionInSingleFile=true")
     } else {
         $publishArgs += @("--self-contained", "false")
     }

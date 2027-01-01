@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.5
+
+- **Fixed**: *"Unexpected error: Dll was not found"* could appear, several times over, when a touch or pen device was
+  connected or woke up. PacketHound unpacked some of its DLLs to your Temp folder, and a clean-up of that folder
+  could delete them while it was running. They're now installed in Program Files with the app, where only
+  administrators can change them.
+
 ## 1.5.4
 
 - **Keep rules for signed updates**: when an app updates into a new version folder, the prompt's **Same as before**
